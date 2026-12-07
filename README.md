@@ -1,0 +1,128 @@
+# BtBattery — 安卓通知栏显示蓝牙设备电量
+
+一个极简的 Android 应用：把手写笔、耳机、键盘、鼠标的电量做成**常驻通知**，图标按设备类型区分，电量直接画进图标里。
+
+为联想小新 Pad Pro GT（TB710FU / Android 16 / ZUXOS）开发和实测，`minSdk 30`，理论上适用于任何 Android 11+ 设备。
+
+## 效果
+
+```
+realme Buds T200    L 100% · R 100% · 仓 20%
+Lenovo Tab Pen Pro  手写笔 · 100%
+```
+
+通知图标 = 设备图形（笔/耳机/键盘/鼠标/手柄）+ 电池填充，填充比例就是电量。
+
+## 三条读取路径
+
+按优先级依次尝试，前一条失败才走下一条：
+
+| 顺序 | 路径 | 通道 | 覆盖设备 |
+|---|---|---|---|
+| 1 | 厂商私有 SPP | RFCOMM `00001101-…` + TL 协议 | realme / OPPO / OnePlus 耳机 |
+| 2 | 标准电池服务 | GATT `0x180F` / `0x2A19` | 手写笔、多数 BLE HID 键盘鼠标 |
+| 3 | HID 私有协议 | BLE HID `0x2A4E` Feature Report | 英菲克 IN9 等需要主动查询的设备 |
+| 4 | SPP 通道探测 | 枚举厂商 RFCOMM 通道试连抓包 | BR/EDR 单模头戴（如 CIYINSO Mars Max） |
+
+第 4 条是**探测型**：CIYINSO Mars Max 这类 BR/EDR 单模设备既没有 LE 也没有公开协议，
+代码会把它暴露的所有非标准 RFCOMM 通道列出来、逐个试连、抓 2 秒原始字节，
+再用 `ProbeActivity` 把结果打出来 —— 拿到数据后才能补具体的解析规则。
+
+### 协议细节
+
+**realme TL 协议**（`RealmeBuds.java`，参考 [realme-buds-control](https://github.com/madesh-ops/realme-buds-control)，MIT）
+
+```
+帧:    AA <varint len> 00 00 <packet>      len = packet 长度 + 2
+包:    <cmd u16LE> <seq u8> <len u16LE> <payload>
+电量:  cmd 0x0106 → <count> (<type> <level|charging<<7>)…   type 1左 2右 3仓
+应答:  cmd 最高位置 1，payload[0] = 状态码（0 = 成功）
+```
+
+**英菲克 IN9**（`HidVendor.java`，参考 [InphicBatteryTray-IN9](https://github.com/MRXie-zf/InphicBatteryTray-IN9)，MIT）
+
+```
+通道:  Feature Report，报告 ID 0x0C，帧长 33 字节
+握手:  0C 01 F0 00 <seq> 01 01 FF     （只写）
+查询:  0C 01 20 00 <seq> 00 00        （写 → 等 10ms → 读回 33 字节）
+响应:  buf[2]==0x20 回显，buf[6]!=0 有效
+       buf[0x12]=电量%  buf[0x13]=1放电/2充电  buf[0x15]=在线
+```
+
+**狼蛛 AULA**：官方软件读电量直接用系统标准蓝牙电池服务，没有私有协议 —— 走第 2 条即可。
+
+> 为什么 BLE HID 能发 Feature Report：HID 服务 `0x1812` 里的 Report 特征 `0x2A4E` 等价于 Windows 的 `HidD_SetFeature` / `HidD_GetFeature`，所以 Windows 上逆向出来的帧可以原样搬过来。
+
+## 构建
+
+不依赖 Gradle，`build.sh` 直接调 SDK 工具链（aapt2 → javac → d8 → zipalign → apksigner）。
+
+需要：
+
+- JDK 17
+- Android SDK：`build-tools;34.0.0` + `platforms;android-34`
+
+改 `build.sh` 顶部的三个路径后运行：
+
+```bash
+bash build.sh
+# 产物：build/btbattery.apk
+```
+
+## 安装
+
+```bash
+adb install -r build/btbattery.apk
+adb shell pm grant com.gujiu.btbattery android.permission.BLUETOOTH_CONNECT
+adb shell pm grant com.gujiu.btbattery android.permission.POST_NOTIFICATIONS
+adb shell am start -n com.gujiu.btbattery/.MainActivity
+```
+
+首次打开会申请通知和蓝牙权限，然后自动开始扫描已配对设备。前台服务常驻，收到 `BOOT_COMPLETED` 会自启。
+
+### 诊断
+
+```bash
+# dump 某台设备的全部 GATT 服务/特征码/返回值
+adb shell am start -n com.gujiu.btbattery/.ProbeActivity --es name realme --ei timeout 40
+adb logcat -s BTPROBE
+```
+
+## 已知限制
+
+- **Android 16 会把同一应用的多条通知合并**成一张卡片（`AUTOGROUP`），状态栏只显示一个图标。这是系统行为，应用层关不掉。
+- 部分 ROM 的状态栏默认不显示通知图标，需要在系统设置里打开。
+- **realme 耳机同一时间只接受一个控制连接**，手机上的 realme Link 必须关闭，否则读不到。
+- realme 耳机不接受通用 LE GATT 连接，标准电池服务对它是死路，只能走 SPP。
+- 英菲克不同代次协议不通用（IN9 是 Feature Report 主动查询，IN10 是 Input Report 被动推送），代码目前只实现了 IN9。
+- **CIYINSO Mars Max 这类 BR/EDR 单模头戴没有公开协议**，目前只能探测不能解析，需要抓包后补规则。
+
+### 踩过的坑：`getBondedDevices()` 返回空
+
+在 ZUXOS（联想）上遇到过：权限明明 `granted=true`，`getBondedDevices()` 却返回 0 台。原因是 **UID 级 AppOps 被置成 `ignore`**，覆盖了包级授权：
+
+```bash
+adb shell cmd appops get --uid <uid> BLUETOOTH_CONNECT     # Uid mode: ignore
+adb shell cmd appops set --uid <uid> BLUETOOTH_CONNECT allow
+```
+
+包名级 `cmd appops set <pkg> ...` 改不动 UID 级，必须带 `--uid`。
+
+### 另一个坑：克隆空间导致启动弹窗
+
+设备上若有「应用分身/克隆空间」（第二用户，如 user 900），`adb install` 会同时装两份，
+启动时会弹「选择用户」，`am start` 报 `delivered to currently running top-most instance` 且进程不启动：
+
+```bash
+adb shell pm uninstall --user 900 <包名>
+adb shell am start --user 0 -n <包名>/.MainActivity
+```
+
+## 隐私
+
+- 不联网，不上传任何数据。
+- 只读取已配对设备的电量，不写入设备、不改设置。
+
+## 许可
+
+MIT。协议知识来自上述 MIT 项目，代码为本项目重写。
