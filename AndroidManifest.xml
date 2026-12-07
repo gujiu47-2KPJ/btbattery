@@ -20,6 +20,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:excludeFromRecents="true"
             android:label="蓝牙电量">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

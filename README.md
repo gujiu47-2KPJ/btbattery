@@ -83,6 +83,9 @@ adb shell am start -n com.gujiu.btbattery/.MainActivity
 
 首次打开会申请通知和蓝牙权限，然后自动开始扫描已配对设备。前台服务常驻，收到 `BOOT_COMPLETED` 会自启。
 
+**开机自启已实测**（联想 ZUXOS / Android 16）：重启后服务自动拉起、通知栏直接出电量，且不弹任何界面——
+`BootReceiver` 只启动服务，`MainActivity` 带 `excludeFromRecents`，不会出现在最近任务里。
+
 ### 诊断
 
 ```bash
