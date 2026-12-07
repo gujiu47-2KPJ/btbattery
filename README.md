@@ -1,5 +1,7 @@
 # BtBattery — 安卓通知栏显示蓝牙设备电量
 
+[**中文**](README.md) | [English](README.en.md)
+
 一个极简的 Android 应用：把手写笔、耳机、键盘、鼠标的电量做成**常驻通知**，图标按设备类型区分，电量直接画进图标里。
 
 为联想小新 Pad Pro GT（TB710FU / Android 16 / ZUXOS）开发和实测，`minSdk 30`，理论上适用于任何 Android 11+ 设备。

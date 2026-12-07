@@ -1,0 +1,143 @@
+# BtBattery — Bluetooth device battery in the Android notification shade
+
+[**English**](README.en.md) | [中文](README.md)
+
+A minimal Android app that puts the battery level of your Bluetooth accessories — stylus, earbuds, keyboard, mouse — into **persistent notifications**, with a per-device-type icon and the level drawn right into the icon.
+
+Built and tested on a Lenovo Xiaoxin Pad Pro GT (TB710FU / Android 16 / ZUXOS). `minSdk 30`; should work on any Android 11+ device.
+
+## What it looks like
+
+```
+realme Buds T200    L 90% · R 90% · case 50%
+Lenovo Tab Pen Pro  stylus · 100%
+```
+
+The notification icon is the device glyph (pen / headset / keyboard / mouse / gamepad) plus a battery whose fill ratio is the level.
+
+> The Lenovo stylus is skipped by default, because the system already shows its battery (`com.lenovo.penservice`).
+> See `BatteryService.SKIP_PEN`.
+
+## Four ways to read the level
+
+Tried in order; the next one runs only if the previous fails.
+
+| # | Path | Channel | Devices |
+|---|---|---|---|
+| 1 | Vendor SPP | RFCOMM `00001101-…` + TL protocol | realme / OPPO / OnePlus earbuds |
+| 2 | Standard Battery Service | GATT `0x180F` / `0x2A19` | stylus, most BLE HID keyboards and mice |
+| 3 | HID private protocol | BLE HID `0x2A4E` Feature Report | devices that need an active query (Inphic IN9) |
+| 4 | SPP channel probing | enumerate vendor RFCOMM channels | BR/EDR-only headsets (diagnostic only) |
+
+Path 4 is a **probe**: devices such as the CIYINSO Mars Max are BR/EDR-only with no public protocol, so the app lists every non-standard RFCOMM channel, tries to connect to each, and captures two seconds of raw bytes. `ProbeActivity` prints the result — you need that data before you can write a parser.
+
+### Protocol details
+
+**realme TL protocol** (`RealmeBuds.java`, based on [realme-buds-control](https://github.com/madesh-ops/realme-buds-control), MIT)
+
+```
+frame:   AA <varint len> 00 00 <packet>      len = packet length + 2
+packet:  <cmd u16LE> <seq u8> <len u16LE> <payload>
+battery: cmd 0x0106 -> <count> (<type> <level|charging<<7>)…   type 1 left, 2 right, 3 case
+reply:   cmd has bit 15 set; payload[0] is a status code (0 = success)
+```
+
+**Inphic IN9** (`HidVendor.java`, based on [InphicBatteryTray-IN9](https://github.com/MRXie-zf/InphicBatteryTray-IN9), MIT)
+
+```
+channel: Feature Report, report ID 0x0C, 33-byte frame
+hello:   0C 01 F0 00 <seq> 01 01 FF     (write only)
+query:   0C 01 20 00 <seq> 00 00        (write -> wait 10ms -> read back 33 bytes)
+reply:   buf[2]==0x20 echo, buf[6]!=0 means valid
+         buf[0x12]=level%  buf[0x13]=1 discharging / 2 charging  buf[0x15]=online
+```
+
+**AULA keyboards**: the official app reads the level from the system's standard Bluetooth battery service, so there is no private protocol — path 2 covers it.
+
+> Why BLE HID can carry a Feature Report: the Report characteristic `0x2A4E` inside the HID service `0x1812` is the BLE equivalent of Windows' `HidD_SetFeature` / `HidD_GetFeature`, so frames reverse-engineered on Windows can be reused as-is.
+
+## Build
+
+No Gradle. `build.sh` drives the SDK tools directly (aapt2 → javac → d8 → zipalign → apksigner).
+
+Requirements:
+
+- JDK 17
+- Android SDK: `build-tools;34.0.0` + `platforms;android-34`
+
+Edit the three paths at the top of `build.sh`, then:
+
+```bash
+bash build.sh
+# output: build/btbattery.apk
+```
+
+## Install
+
+```bash
+adb install -r build/btbattery.apk
+adb shell pm grant com.gujiu.btbattery android.permission.BLUETOOTH_CONNECT
+adb shell pm grant com.gujiu.btbattery android.permission.POST_NOTIFICATIONS
+adb shell am start -n com.gujiu.btbattery/.MainActivity
+```
+
+The first launch asks for notification and Bluetooth permissions, then starts scanning paired devices. A foreground service stays resident, and it restarts itself on `BOOT_COMPLETED`.
+
+**Boot auto-start is verified** (Lenovo ZUXOS / Android 16): after a reboot the service comes up by itself and the battery shows up in the shade, with no UI. `BootReceiver` only starts the service, and `MainActivity` sets `excludeFromRecents`, so it never appears in the recents list.
+
+### Diagnostics
+
+```bash
+# dump every GATT service / characteristic / readable value of a device
+adb shell am start -n com.gujiu.btbattery/.ProbeActivity --es name realme --ei timeout 40
+adb logcat -s BTPROBE
+
+# other modes: --ei sdp 1 | --ei exp 1 | --ei at 1 | --ei auto 1 | --ei transport 1
+```
+
+## Known limitations
+
+- **Android 16 bundles multiple notifications from one app** into a single card (`AUTOGROUP`), so the status bar shows one icon. That is system behaviour and cannot be disabled by an app.
+- Some ROMs hide notification icons in the status bar by default; enable them in the system settings.
+- **A realme earbud accepts only one control connection at a time** — close realme Link on your phone, or the read fails.
+- realme earbuds refuse a generic LE GATT connection, so the standard battery service is a dead end for them; only SPP works.
+- Inphic protocols differ between generations (IN9 is an active Feature Report query, IN10 pushes Input Reports). Only IN9 is implemented.
+- CIYINSO Mars Max and cheap single-connection BLE keyboards **cannot be read** by a third-party app — see the table below.
+
+### Devices that could not be read (so you don't repeat the work)
+
+| Device | Symptom | Why |
+|---|---|---|
+| CIYINSO Mars Max (headset) | no LE, GATT over BR/EDR returns 133, vendor SPP channel is an echo, vendor AT broadcast silent for 45s | it only speaks Apple's private `AT+IPHONEACCEV`, which the system consumes and never exposes; bit 8 (HF Indicators) of its `BRSF` is not set either |
+| Cheap BLE membrane keyboard | has `0x180F/0x2A19`, but a third-party app cannot connect (`status=147` / no callback); the one successful attempt got `status=10` reading `0x2A19` | firmware allows a single GATT client and the system's HID host already holds the link |
+
+Unless you root the device and capture HCI (`btsnoop_hci.log`), these levels are out of reach.
+
+### Pitfall: `getBondedDevices()` returns empty
+
+Seen on ZUXOS: the permission reports `granted=true` but `getBondedDevices()` returns zero devices, because the **UID-level AppOps is set to `ignore`** and overrides the package-level grant:
+
+```bash
+adb shell cmd appops get --uid <uid> BLUETOOTH_CONNECT     # Uid mode: ignore
+adb shell cmd appops set --uid <uid> BLUETOOTH_CONNECT allow
+```
+
+Package-level `cmd appops set <pkg> ...` does not change the UID mode — you must pass `--uid`.
+
+### Pitfall: clone space breaks launching
+
+If the device has an app-clone / second user (e.g. user 900), `adb install` installs into both, the launcher shows a user picker, and `am start` reports `delivered to currently running top-most instance` while no process starts:
+
+```bash
+adb shell pm uninstall --user 900 <package>
+adb shell am start --user 0 -n <package>/.MainActivity
+```
+
+## Privacy
+
+- No network access, no data leaves the device.
+- It only reads the battery level of already-paired devices; it never writes to them or changes settings.
+
+## License
+
+MIT. Protocol knowledge comes from the MIT projects listed above; the code here is a rewrite.

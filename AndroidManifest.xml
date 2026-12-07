@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.gujiu.btbattery"
     android:versionCode="1"
-    android:versionName="0.1-demo">
+    android:versionName="0.1.0">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
 
