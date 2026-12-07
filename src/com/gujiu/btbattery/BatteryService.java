@@ -12,6 +12,7 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
 import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
@@ -45,11 +46,16 @@ import java.util.concurrent.TimeUnit;
 public class BatteryService extends Service {
 
     static final String CHANNEL = "btbattery3";
+    /** 打开后会对未知头戴逐个试 SPP 厂商通道（慢，默认关）。 */
+    static final boolean SP_PROBE_ENABLED = false;
+    /** 手写笔电量系统已自带显示，跳过（想恢复改成 false）。 */
+    static final boolean SKIP_PEN = true;
     static final long PERIOD = 120_000L;
     private static final long GATT_TIMEOUT_S = 6;
 
     private static final UUID BAS = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
     private static final UUID LEVEL = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
+    private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     static final int TYPE_PEN = 0;
     static final int TYPE_MOUSE = 1;
@@ -180,13 +186,18 @@ public class BatteryService extends Service {
             public void run() {
                 try {
                     List<BluetoothDevice> list = bonded(BatteryService.this);
-                    android.util.Log.i("BTBAT", "scan start, bonded=" + list.size());
                     for (BluetoothDevice d : list) {
                         String addr = d.getAddress();
                         String name = safeName(d);
                         int type = classify(name, d);
                         int lvl = -1;
                         String detail = null;
+
+                        // 手写笔由系统自带（com.lenovo.penservice）在状态栏显示，这里不再重复
+                        if (SKIP_PEN && type == TYPE_PEN) {
+                            DEVICES.remove(addr);
+                            continue;
+                        }
 
                         // 1) 私有协议优先：realme / OPPO / OnePlus 的 TL 协议（SPP 0x0106）
                         if (type == TYPE_HEADSET && isTlBrand(name)) {
@@ -215,8 +226,9 @@ public class BatteryService extends Service {
                             lvl = HidVendor.readInphic(BatteryService.this, d);
                         }
 
-                        // 4) 兜底三：BR/EDR 头戴设备，枚举 SPP 厂商通道试读（CIYINSO Mars Max 等）
-                        if (lvl < 0 && type == TYPE_HEADSET) {
+                        // 4) 兜底三：SPP 厂商通道探测。实测 CIYINSO Mars Max 只暴露一个回显通道，
+                        //    没有可用协议，所以默认不跑（每台设备会白等十几秒）；需要时用 ProbeActivity 手动探。
+                        if (lvl < 0 && type == TYPE_HEADSET && SP_PROBE_ENABLED) {
                             int[] buds = SppVendor.readBattery(d);
                             if (buds != null) {
                                 int left = buds[0];
@@ -233,7 +245,6 @@ public class BatteryService extends Service {
                         }
 
                         if (lvl >= 0) {
-                            android.util.Log.i("BTBAT", name + " -> " + lvl);
                             Info info = new Info();
                             info.name = name;
                             info.address = addr;
@@ -419,11 +430,9 @@ public class BatteryService extends Service {
         List<BluetoothDevice> out = new ArrayList<>();
         BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
         if (adapter == null) {
-            android.util.Log.i("BTBAT", "adapter=null");
             return out;
         }
         int perm = ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT);
-        android.util.Log.i("BTBAT", "perm=" + perm + " enabled=" + adapter.isEnabled() + " state=" + adapter.getState());
         if (perm != PackageManager.PERMISSION_GRANTED) {
             return out;
         }
@@ -432,7 +441,6 @@ public class BatteryService extends Service {
             if (set != null) {
                 out.addAll(set);
             }
-            android.util.Log.i("BTBAT", "getBondedDevices size=" + (set == null ? -1 : set.size()));
         } catch (Throwable t) {
             android.util.Log.i("BTBAT", "getBondedDevices 异常: " + t);
         }
@@ -470,6 +478,11 @@ public class BatteryService extends Service {
             @Override
             public void onServicesDiscovered(BluetoothGatt gatt, int status) {
                 try {
+                    // 有些廉价 BLE 键盘刚发现服务就立刻读会失败，等一下再读
+                    try {
+                        Thread.sleep(250);
+                    } catch (InterruptedException ignored) {
+                    }
                     BluetoothGattService svc = gatt.getService(BAS);
                     if (svc == null) {
                         gatt.disconnect();
@@ -482,7 +495,17 @@ public class BatteryService extends Service {
                         done.countDown();
                         return;
                     }
-                    gatt.readCharacteristic(ch);
+                    for (int i = 0; i < 3; i++) {
+                        if (gatt.readCharacteristic(ch)) {
+                            return;
+                        }
+                        try {
+                            Thread.sleep(200);
+                        } catch (InterruptedException ignored) {
+                        }
+                    }
+                    gatt.disconnect();
+                    done.countDown();
                 } catch (Throwable t) {
                     done.countDown();
                 }
@@ -493,6 +516,40 @@ public class BatteryService extends Service {
             public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic ch, int status) {
                 byte[] v = ch.getValue();
                 if (status == BluetoothGatt.GATT_SUCCESS && v != null && v.length > 0) {
+                    value[0] = v[0] & 0xFF;
+                    try {
+                        gatt.disconnect();
+                    } catch (Throwable ignored) {
+                    }
+                    done.countDown();
+                    return;
+                }
+                // 读被拒（有些设备要求加密链路）→ 改成订阅通知，让设备主动推
+                try {
+                    gatt.setCharacteristicNotification(ch, true);
+                    BluetoothGattDescriptor cccd = ch.getDescriptor(CCCD);
+                    if (cccd != null) {
+                        if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                        } else {
+                            cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                            gatt.writeDescriptor(cccd);
+                        }
+                    }
+                } catch (Throwable t) {
+                    try {
+                        gatt.disconnect();
+                    } catch (Throwable ignored) {
+                    }
+                    done.countDown();
+                }
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic ch) {
+                byte[] v = ch.getValue();
+                if (v != null && v.length > 0) {
                     value[0] = v[0] & 0xFF;
                 }
                 try {

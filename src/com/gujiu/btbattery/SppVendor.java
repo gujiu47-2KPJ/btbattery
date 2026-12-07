@@ -79,6 +79,72 @@ public final class SppVendor {
         return sb.toString();
     }
 
+    /** 对照实验：判断厂商通道是"纯回显"还是"需要特定帧"。 */
+    static String experiment(BluetoothDevice dev) {
+        ParcelUuid[] uuids = dev.getUuids();
+        if (uuids == null) {
+            return "无 SDP 缓存";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (ParcelUuid p : uuids) {
+            UUID u = p.getUuid();
+            if (!isCandidate(u) || u.toString().startsWith("0000111e")) {
+                continue;
+            }
+            sb.append("== ").append(u).append('\n');
+            sb.append("  静默监听: ").append(round(dev, u, null)).append('\n');
+            sb.append("  发 01:    ").append(round(dev, u, new byte[]{0x01})).append('\n');
+            sb.append("  发 AA55:  ").append(round(dev, u, new byte[]{(byte) 0xAA, 0x55, 0x01, 0x00})).append('\n');
+            sb.append("  发 TL帧:  ").append(round(dev, u, RealmeBuds.tlFrame(0x0106, 1, new byte[0]))).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static String round(BluetoothDevice dev, UUID u, byte[] send) {
+        BluetoothSocket socket = null;
+        try {
+            socket = dev.createInsecureRfcommSocketToServiceRecord(u);
+            socket.connect();
+            InputStream in = socket.getInputStream();
+            OutputStream out = socket.getOutputStream();
+            if (send != null) {
+                out.write(send);
+                out.flush();
+            }
+            byte[] buf = new byte[256];
+            int n = 0;
+            long end = System.currentTimeMillis() + 1500;
+            while (System.currentTimeMillis() < end && n < buf.length) {
+                int avail = in.available();
+                if (avail > 0) {
+                    int r = in.read(buf, n, Math.min(avail, buf.length - n));
+                    if (r > 0) {
+                        n += r;
+                    }
+                } else {
+                    Thread.sleep(30);
+                }
+            }
+            if (n == 0) {
+                return "无数据";
+            }
+            StringBuilder hex = new StringBuilder();
+            for (int i = 0; i < n; i++) {
+                hex.append(String.format("%02X ", buf[i]));
+            }
+            return n + " 字节: " + hex;
+        } catch (Throwable t) {
+            return "失败 " + t.getClass().getSimpleName();
+        } finally {
+            try {
+                if (socket != null) {
+                    socket.close();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private static String tryConnect(BluetoothDevice dev, UUID u) {
         BluetoothSocket socket = null;
         try {

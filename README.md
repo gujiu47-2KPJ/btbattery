@@ -13,6 +13,9 @@ Lenovo Tab Pen Pro  手写笔 · 100%
 
 通知图标 = 设备图形（笔/耳机/键盘/鼠标/手柄）+ 电池填充，填充比例就是电量。
 
+> 联想手写笔的电量系统已自带显示（`com.lenovo.penservice`），所以默认跳过不重复显示，
+> 见 `BatteryService.SKIP_PEN`。
+
 ## 三条读取路径
 
 按优先级依次尝试，前一条失败才走下一条：
@@ -96,6 +99,15 @@ adb logcat -s BTPROBE
 - realme 耳机不接受通用 LE GATT 连接，标准电池服务对它是死路，只能走 SPP。
 - 英菲克不同代次协议不通用（IN9 是 Feature Report 主动查询，IN10 是 Input Report 被动推送），代码目前只实现了 IN9。
 - **CIYINSO Mars Max 这类 BR/EDR 单模头戴没有公开协议**，目前只能探测不能解析，需要抓包后补规则。
+
+### 实测读不到的两类设备（供参考，别重复踩坑）
+
+| 设备 | 现象 | 原因 |
+|---|---|---|
+| CIYINSO Mars Max（瓷音未来头戴） | LE 无、GATT over BR/EDR 返回 133、SPP 厂商通道是回显、厂商 AT 广播 45 秒无事件 | 只走苹果私有 `AT+IPHONEACCEV`，系统消费后不给 App；`BRSF` 的 bit8（HF Indicators）也没置位 |
+| 廉价 BLE 薄膜键盘 | 有 `0x180F/0x2A19`，但第三方连不上（`status=147` / 无回调），唯一成功一次读 `0x2A19` 返回 `status=10` | 固件只允许单个 GATT 客户端，系统 HID host 占着链路 |
+
+这两类在 Android 上除非 root 抓 HCI（`btsnoop_hci.log`），否则拿不到电量。
 
 ### 踩过的坑：`getBondedDevices()` 返回空
 

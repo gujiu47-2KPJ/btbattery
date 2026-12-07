@@ -77,7 +77,21 @@ public class ProbeActivity extends Activity {
         line("probe " + addr);
         BluetoothDevice dev = BluetoothAdapter.getDefaultAdapter().getRemoteDevice(addr);
         timeoutMs = 1000L * Math.max(20, getIntent().getIntExtra("timeout", 60));
-        connect(dev, BluetoothDevice.TRANSPORT_LE);
+        if (getIntent().getIntExtra("sdp", 0) == 1) {
+            dumpSdp(dev);
+            return;
+        }
+        if (getIntent().getIntExtra("exp", 0) == 1) {
+            line(SppVendor.experiment(dev));
+            finishProbe();
+            return;
+        }
+        if (getIntent().getIntExtra("at", 0) == 1) {
+            listenVendorAt();
+            return;
+        }
+        int transport = getIntent().getIntExtra("transport", BluetoothDevice.TRANSPORT_LE);
+        connect(dev, transport);
     }
 
     private long timeoutMs = 60_000L;
@@ -85,9 +99,10 @@ public class ProbeActivity extends Activity {
 
     private void connect(BluetoothDevice dev, int transport) {
         attempt++;
-        line("connect attempt " + attempt + " transport=" + transport);
+        boolean auto = getIntent().getIntExtra("auto", 0) == 1;
+        line("connect attempt " + attempt + " transport=" + transport + " auto=" + auto);
         try {
-            gatt = dev.connectGatt(this, false, cb, transport);
+            gatt = dev.connectGatt(this, auto, cb, transport);
         } catch (Throwable t) {
             line("connectGatt 失败: " + t);
             return;
@@ -149,6 +164,34 @@ public class ProbeActivity extends Activity {
             next();
         }
     };
+
+    /** 监听厂商自定义 AT 事件广播（+XAPL / +IPHONEACCEV 等），看耳机是否上报电量。 */
+    private void listenVendorAt() {
+        android.content.IntentFilter f =
+                new android.content.IntentFilter(android.bluetooth.BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT);
+        int[] companyIds = {76, 224, 1, 15, 48, 79, 93, 117, 225, 637};
+        for (int id : companyIds) {
+            f.addCategory(android.bluetooth.BluetoothHeadset.VENDOR_SPECIFIC_HEADSET_EVENT_COMPANY_ID_CATEGORY + "." + id);
+        }
+        registerReceiver(new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context c, Intent i) {
+                String cmd = i.getStringExtra(android.bluetooth.BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_CMD);
+                int type = i.getIntExtra(android.bluetooth.BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_CMD_TYPE, -1);
+                android.os.Parcelable[] args = i.getParcelableArrayExtra(
+                        android.bluetooth.BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_ARGS);
+                StringBuilder sb = new StringBuilder();
+                if (args != null) {
+                    for (android.os.Parcelable p : args) {
+                        sb.append(p).append(' ');
+                    }
+                }
+                line("AT事件 cmd=" + cmd + " type=" + type + " args=" + sb);
+            }
+        }, f);
+        line("已注册厂商 AT 事件监听，等待 45 秒…（请保持耳机连着并播点声音）");
+        handler.postDelayed(this::finishProbe, 45_000);
+    }
 
     /** GATT 连不上时，退回 SDP：看设备到底暴露了哪些服务（有没有厂商私有通道）。 */
     private void dumpSdp(BluetoothDevice dev) {
