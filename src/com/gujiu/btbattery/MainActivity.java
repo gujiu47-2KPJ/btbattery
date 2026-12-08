@@ -61,6 +61,26 @@ public class MainActivity extends Activity {
             refresh();
         });
 
+        Button pill = new Button(this);
+        pill.setText(Pill.canShow(this) ? "顶部电量胶囊：已开启" : "开启顶部电量胶囊");
+        pill.setOnClickListener(v -> {
+            if (!Pill.canShow(this)) {
+                try {
+                    Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:" + getPackageName()));
+                    startActivity(i);
+                } catch (Throwable ignored) {
+                }
+            } else {
+                Intent i = new Intent(this, BatteryService.class);
+                i.setAction("refresh");
+                try {
+                    startForegroundService(i);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = 48;
@@ -69,6 +89,7 @@ public class MainActivity extends Activity {
         root.addView(hint);
         root.addView(body);
         root.addView(refresh, lp);
+        root.addView(pill, lp);
         scroll.addView(root);
         setContentView(scroll);
 

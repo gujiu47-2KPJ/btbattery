@@ -116,6 +116,7 @@ public class BatteryService extends Service {
     static final int PATH_HID = 2;
     static final int PATH_HFP = 3;
     private BroadcastReceiver receiver;
+    private Pill pill;
     private volatile boolean scanning = false;
 
     private final Runnable tick = new Runnable() {
@@ -158,6 +159,7 @@ public class BatteryService extends Service {
         filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
         registerReceiver(receiver, filter);
 
+        pill = new Pill(this);
         initProxies();
         scan();
         handler.postDelayed(tick, PERIOD);
@@ -494,6 +496,19 @@ public class BatteryService extends Service {
 
     private synchronized void sync() {
         NotificationManager nm = getSystemService(NotificationManager.class);
+
+        // 顶部胶囊：与通知同一份数据，只占悬浮层不占状态栏
+        try {
+            List<Info> sorted = new ArrayList<>(DEVICES.values());
+            Collections.sort(sorted, new Comparator<Info>() {
+                @Override
+                public int compare(Info a, Info b) {
+                    return Integer.compare(a.level, b.level);
+                }
+            });
+            pill.update(sorted);
+        } catch (Throwable ignored) {
+        }
 
         if (SINGLE_NOTIFICATION) {
             // 节流：所有设备合成一条，只占一个状态栏图标
