@@ -9,14 +9,33 @@ Built and tested on a Lenovo Xiaoxin Pad Pro GT (TB710FU / Android 16 / ZUXOS). 
 ## What it looks like
 
 ```
-realme Buds T200    L 90% · R 90% · case 50%
-Lenovo Tab Pen Pro  stylus · 100%
+Wireless device battery · 2
+CIYINSO 100% · realme 100%
 ```
 
-The notification icon is the device glyph (pen / headset / keyboard / mouse / gamepad) plus a battery whose fill ratio is the level.
+**The default is one combined notification** (`SINGLE_NOTIFICATION = true`): every device fits in a single
+notification that takes **one** status bar slot. Expanding it lists one line per device, and the icon shows the
+device type of the lowest battery.
+
+With a single device it becomes "device name + detail" (`realme Buds T200` / `L 90% · R 90% · case 50%`).
 
 > The Lenovo stylus is skipped by default, because the system already shows its battery (`com.lenovo.penservice`).
 > See `BatteryService.SKIP_PEN`.
+
+### When the status bar runs out of room
+
+There are only about six icon slots and ordinary notifications push us out. Two moves, one to spend less, one to win more:
+
+**Spend less**
+
+- One combined notification: N devices take one slot (on by default). Set `SINGLE_NOTIFICATION = false` for one icon per device.
+- Online devices whose level cannot be read (such as the single-connection keyboard) take **no slot** — they only appear
+  as "not supported" lines in the expanded view.
+
+**Win more**
+
+- The channel uses `IMPORTANCE_HIGH`: when icons overflow, the system ranks by importance, so HIGH sits ahead of normal notifications.
+- The icon carries information: it takes the shape of the **lowest** device, so the one about to die is the one you see.
 
 ## Four ways to read the level
 
@@ -131,6 +150,16 @@ Result: **50 s → 2.4 s** (eight paired devices, two online). Each round logs o
 
 > `getConnectedDevices(HEADSET/A2DP)` returns nothing until the profile proxy is ready, and the proxy is async.
 > Before it is ready, audio devices are probed anyway — otherwise a classic-only headset would be mistaken for offline.
+
+### Device discovery
+
+BatteryHub enumerates from the Windows device tree (it merges the classic and LE nodes of one device by container,
+and still creates an entry with an unknown level for devices it has no driver for). Two things carry over here:
+
+- **Deduplicate by MAC**: the classic and LE links of one device count as one device (realme is dual-mode, with A2DP
+  and LE online at the same time).
+- **List what cannot be read**: online devices without a level go into `UNREADABLE` and show "not supported" in the
+  expanded view — no icon slot used, but you can still confirm the device was seen.
 
 ## Known limitations
 

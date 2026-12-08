@@ -34,6 +34,8 @@ import android.os.IBinder;
 import android.os.Looper;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -48,11 +50,16 @@ import java.util.concurrent.TimeUnit;
 
 public class BatteryService extends Service {
 
-    static final String CHANNEL = "btbattery3";
+    static final String CHANNEL = "btbattery4";
     /** 打开后会对未知头戴逐个试 SPP 厂商通道（慢，默认关）。 */
     static final boolean SP_PROBE_ENABLED = false;
     /** 手写笔电量系统已自带显示，跳过（想恢复改成 false）。 */
     static final boolean SKIP_PEN = true;
+    /** 单条通知模式：所有设备挤进一条通知，只占一个状态栏图标（空间有限时强烈建议开）。 */
+    static final boolean SINGLE_NOTIFICATION = true;
+
+    /** 在线但读不到电量的设备（设备名），列在展开视图里，不占图标位。 */
+    private static final Map<String, String> UNREADABLE = new ConcurrentHashMap<>();
     static final long PERIOD = 60_000L;
     private static final long GATT_TIMEOUT_S = 4;
 
@@ -124,7 +131,7 @@ public class BatteryService extends Service {
         super.onCreate();
 
         NotificationManager nm = getSystemService(NotificationManager.class);
-        NotificationChannel ch = new NotificationChannel(CHANNEL, "无线设备电量", NotificationManager.IMPORTANCE_DEFAULT);
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "无线设备电量", NotificationManager.IMPORTANCE_HIGH);
         ch.setShowBadge(false);
         ch.setSound(null, null);
         ch.enableVibration(false);
@@ -250,6 +257,7 @@ public class BatteryService extends Service {
             @Override
             public void run() {
                 long t0 = System.currentTimeMillis();
+                UNREADABLE.clear();
                 Set<String> online = new HashSet<>();
                 try {
                     online = connectedAddresses(BatteryService.this);
@@ -329,9 +337,13 @@ public class BatteryService extends Service {
         }
 
         if (lvl < 0) {
-            // 设备在线但这次读不到（可能在睡觉）：保留上一次的值，别让图标闪掉
+            // 在线但读不到：记下来，展开视图里标"—"，不占图标位
+            if (!DEVICES.containsKey(addr)) {
+                UNREADABLE.put(addr, name);
+            }
             return;
         }
+        UNREADABLE.remove(addr);
         Info info = new Info();
         info.name = name;
         info.address = addr;
@@ -482,8 +494,22 @@ public class BatteryService extends Service {
 
     private synchronized void sync() {
         NotificationManager nm = getSystemService(NotificationManager.class);
-        Set<Integer> alive = new HashSet<>();
 
+        if (SINGLE_NOTIFICATION) {
+            // 节流：所有设备合成一条，只占一个状态栏图标
+            if (DEVICES.isEmpty()) {
+                startForeground(1, placeholder());
+            } else {
+                startForeground(1, buildSummary());
+            }
+            for (Integer id : new ArrayList<>(POSTED)) {
+                nm.cancel(id);
+            }
+            POSTED.clear();
+            return;
+        }
+
+        Set<Integer> alive = new HashSet<>();
         Info first = null;
         for (Info info : DEVICES.values()) {
             alive.add(info.notifId);
@@ -501,12 +527,91 @@ public class BatteryService extends Service {
             }
         }
 
-        // 让第一条设备通知兼任前台通知，避免多出一个"正在扫描"图标
         if (first != null) {
             startForeground(first.notifId, buildFor(first));
         } else {
             startForeground(1, placeholder());
         }
+    }
+
+    /** 单条汇总通知：图标取电量最低那台的形状，正文一行列完，展开每台一行。 */
+    private Notification buildSummary() {
+        List<Info> list = new ArrayList<>(DEVICES.values());
+        Collections.sort(list, new Comparator<Info>() {
+            @Override
+            public int compare(Info a, Info b) {
+                return Integer.compare(a.level, b.level);
+            }
+        });
+
+        Info lowest = list.get(0);
+        StringBuilder line = new StringBuilder();
+        Notification.InboxStyle inbox = new Notification.InboxStyle();
+        for (int i = 0; i < list.size(); i++) {
+            Info info = list.get(i);
+            String shortName = shortName(info);
+            if (i > 0) {
+                line.append(" · ");
+            }
+            line.append(shortName).append(' ').append(info.level).append('%');
+            inbox.addLine(shortName + "　" + (info.detail != null ? info.detail : info.level + "%"));
+        }
+        // 读不到的在线设备也列出来（不占图标位，只占文字）
+        for (String name : UNREADABLE.values()) {
+            inbox.addLine(shortNameOf(name) + "　不支持读取");
+        }
+
+        String title;
+        String text;
+        if (list.size() == 1) {
+            title = lowest.name;
+            text = lowest.detail != null ? lowest.detail : lowest.typeLabel() + " · " + lowest.level + "%";
+        } else {
+            title = "无线设备电量 · " + list.size() + " 台";
+            text = line.toString();
+        }
+
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(this, 1, open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+        return new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(Icon.createWithBitmap(renderIcon(lowest.type, lowest.level)))
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(inbox)
+                .setShowWhen(false)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(pi)
+                .build();
+    }
+
+    /** 通知里用的短名：优先用设备类型，太长就截断。 */
+    private static String shortName(Info info) {
+        return shortNameOf(info.name);
+    }
+
+    private static String shortNameOf(String name) {
+        if (name == null) {
+            return "设备";
+        }
+        // 取第一个词当短名（realme / CIYINSO / Inphic / AULA），比"耳机 耳机"清楚
+        String first = name.trim();
+        int cut = first.length();
+        for (int i = 0; i < first.length(); i++) {
+            char c = first.charAt(i);
+            if (c == ' ' || c == '-' || c == '_') {
+                cut = i;
+                break;
+            }
+        }
+        String token = first.substring(0, cut);
+        if (token.isEmpty()) {
+            token = first;
+        }
+        return token.length() > 8 ? token.substring(0, 8) : token;
     }
 
     private Notification buildFor(Info info) {
