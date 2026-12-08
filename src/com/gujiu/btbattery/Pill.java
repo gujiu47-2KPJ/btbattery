@@ -117,11 +117,11 @@ public final class Pill {
         root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(dp(8), dp(3), dp(8), dp(3));
-        root.setBackground(round(0xD91A1B1E, 12));
+        root.setPadding(dp(14), dp(4), dp(14), dp(4));
+        root.setBackground(round(0xF2000000, 20));
 
         head = new TextView(ctx);
-        head.setTextSize(10f);
+        head.setTextSize(12f);
         head.setTextColor(Color.WHITE);
         head.setGravity(Gravity.CENTER);
         head.setSingleLine(true);
@@ -214,10 +214,10 @@ public final class Pill {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 android.graphics.PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.TOP | Gravity.START;
-        // 默认贴状态栏下方、靠左，避开中间的时钟和右侧图标区
-        lp.x = sp.getInt("x", dp(24));
-        lp.y = sp.getInt("y", statusBarHeight() + dp(2));
+        // 岛形：水平居中，贴着状态栏下沿
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        lp.x = sp.getInt("x", 0);
+        lp.y = sp.getInt("y", statusBarHeight() - dp(2));
         return lp;
     }
 
