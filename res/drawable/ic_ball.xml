@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 悬浮球图标：电池轮廓 + 音符，简约单色，放在球心 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 电池外框 -->
+    <path
+        android:pathData="M3.6,6.8h15.2c0.9,0 1.6,0.7 1.6,1.6v7.2c0,0.9 -0.7,1.6 -1.6,1.6H3.6c-0.9,0 -1.6,-0.7 -1.6,-1.6V8.4c0,-0.9 0.7,-1.6 1.6,-1.6z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:fillColor="@android:color/transparent" />
+
+    <!-- 电池正极 -->
+    <path
+        android:pathData="M21.2,10h1.4v4h-1.4z"
+        android:fillColor="#FFFFFFFF" />
+
+    <!-- 音符：符头 + 符干 + 符尾 -->
+    <path
+        android:pathData="M7.4,14.9m-2.1,0a2.1,2.1 0 1,0 4.2,0a2.1,2.1 0 1,0 -4.2,0"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M9.5,14.9V8.6l4.8,1.4v2.1l-4.8,-1.4z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

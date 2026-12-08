@@ -59,6 +59,11 @@ public final class Pill {
     private TextView ticker;
     private TextView ticker2;
     private android.animation.ObjectAnimator tickerAnim;
+    /** 双击后变成的侧边悬浮球 */
+    private View ball;
+    private WindowManager.LayoutParams ballLp;
+    private boolean ballMode;
+    /** 双击后变成的侧边悬浮球 */
     private TextView bigTitle;
     private TextView bigArtist;
     private TextView lyric1;
@@ -351,17 +356,6 @@ public final class Pill {
         batteryList.setVisibility(View.GONE);
         expandBox.addView(batteryList);
 
-        root.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (dragged) {
-                    dragged = false;
-                    return;
-                }
-                expanded = !expanded;
-                render();
-            }
-        });
 
         root.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
@@ -374,6 +368,23 @@ public final class Pill {
         });
 
         final WindowManager.LayoutParams lp = params();
+
+        final android.view.GestureDetector gd = new android.view.GestureDetector(ctx,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDoubleTap(MotionEvent e) {
+                        toBall();
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onSingleTapConfirmed(MotionEvent e) {
+                        expanded = !expanded;
+                        render();
+                        return true;
+                    }
+                });
+
         root.setOnTouchListener(new View.OnTouchListener() {
             private int downX;
             private int downY;
@@ -389,6 +400,7 @@ public final class Pill {
                         startX = lp.x;
                         startY = lp.y;
                         dragged = false;
+                        gd.onTouchEvent(e);
                         return false;
                     case MotionEvent.ACTION_MOVE:
                         int dx = (int) e.getRawX() - downX;
@@ -403,11 +415,14 @@ public final class Pill {
                             }
                             return true;
                         }
+                        gd.onTouchEvent(e);
                         return false;
                     case MotionEvent.ACTION_UP:
                         if (dragged) {
                             SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
                             sp.edit().putInt("x2", lp.x).putInt("y2", lp.y).apply();
+                        } else {
+                            gd.onTouchEvent(e);
                         }
                         return dragged;
                     default:
@@ -427,6 +442,120 @@ public final class Pill {
         t.setTextColor(Color.WHITE);
         t.setPadding(dp(10), dp(4), dp(10), dp(4));
         return t;
+    }
+
+    /** 双击胶囊：收成侧边悬浮球 */
+    private void toBall() {
+        if (ballMode || wm == null) {
+            return;
+        }
+        try {
+            wm.removeView(root);
+        } catch (Throwable ignored) {
+        }
+        ballMode = true;
+        expanded = false;
+        if (ball == null) {
+            LinearLayout ballBox = new LinearLayout(ctx);
+            ballBox.setGravity(Gravity.CENTER);
+            ImageView icon = new ImageView(ctx);
+            icon.setImageResource(R.drawable.ic_ball);
+            icon.setColorFilter(Color.WHITE);
+            ballBox.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+            ballBox.setBackground(round(0xF21A1B1E, 16));
+            ball = ballBox;
+            ball.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    fromBall();
+                }
+            });
+        }
+        if (ballLp == null) {
+            ballLp = new WindowManager.LayoutParams(dp(32), dp(32),
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    android.graphics.PixelFormat.TRANSLUCENT);
+            ballLp.gravity = Gravity.TOP | Gravity.START;
+            SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+            int sw = ctx.getResources().getDisplayMetrics().widthPixels;
+            int sh = ctx.getResources().getDisplayMetrics().heightPixels;
+            ballLp.x = sp.getInt("bx", dp(8));
+            ballLp.y = sp.getInt("by", sh / 2);
+            // 老版本在 CENTER_VERTICAL 下存的坐标是负值，换 TOP 后会跑到屏幕外
+            if (ballLp.x < 0 || ballLp.x > sw - dp(32)) {
+                ballLp.x = dp(8);
+            }
+            if (ballLp.y < 0 || ballLp.y > sh - dp(32)) {
+                ballLp.y = sh / 2;
+            }
+        }
+        ball.setOnTouchListener(new View.OnTouchListener() {
+            private int downX;
+            private int downY;
+            private int startX;
+            private int startY;
+            private boolean moved;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = (int) e.getRawX();
+                        downY = (int) e.getRawY();
+                        startX = ballLp.x;
+                        startY = ballLp.y;
+                        moved = false;
+                        return false;
+                    case MotionEvent.ACTION_MOVE:
+                        int dx = (int) e.getRawX() - downX;
+                        int dy = (int) e.getRawY() - downY;
+                        if (Math.abs(dx) > dp(5) || Math.abs(dy) > dp(5)) {
+                            moved = true;
+                            ballLp.x = startX + dx;
+                            ballLp.y = startY + dy;
+                            try {
+                                wm.updateViewLayout(ball, ballLp);
+                            } catch (Throwable ignored) {
+                            }
+                            return true;
+                        }
+                        return false;
+                    case MotionEvent.ACTION_UP:
+                        if (moved) {
+                            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                                    .edit().putInt("bx", ballLp.x).putInt("by", ballLp.y).apply();
+                            return true;
+                        }
+                        return false;
+                    default:
+                        return false;
+                }
+            }
+        });
+        try {
+            wm.addView(ball, ballLp);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 单击悬浮球：先回到长条胶囊（收起态），再点一次才展开 */
+    private void fromBall() {
+        if (!ballMode || wm == null) {
+            return;
+        }
+        try {
+            wm.removeView(ball);
+        } catch (Throwable ignored) {
+        }
+        ballMode = false;
+        expanded = false;
+        try {
+            wm.addView(root, params());
+            render();
+        } catch (Throwable ignored) {
+        }
     }
 
     private WindowManager.LayoutParams params() {
@@ -461,7 +590,7 @@ public final class Pill {
 
         if (hasMedia) {
             artSmall.setVisibility(View.GONE);
-            String batt = lowBatteryShort();
+            String batt = lowBatteryText();
             // 只有真正在播放才滚动；暂停/未播放时静止显示
             boolean scroll = m.playing;
             if (batt.isEmpty()) {
@@ -640,18 +769,56 @@ public final class Pill {
 
     /** 只取百分比，紧凑显示 */
     private String lowBatteryShort() {
-        if (data == null || data.isEmpty()) {
-            return "";
-        }
-        return data.get(0).level + "%";
+        BatteryService.Info i = activeAudio();
+        return i == null ? "" : i.level + "%";
     }
 
     private String lowBatteryText() {
-        if (data == null || data.isEmpty()) {
+        BatteryService.Info i = activeAudio();
+        if (i == null) {
             return "";
         }
-        BatteryService.Info low = data.get(0);
-        return shortName(low.name) + " " + low.level + "%";
+        return shortName(i.name) + " " + i.level + "%";
+    }
+
+    /**
+     * 只显示「当前正在使用的耳机电量」：从系统音频输出里取出正在用的蓝牙设备地址，
+     * 再和扫描到的设备对上。键鼠手柄一律不显示。
+     */
+    private BatteryService.Info activeAudio() {
+        if (data == null || data.isEmpty()) {
+            return null;
+        }
+        try {
+            android.media.AudioManager am =
+                    (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                return null;
+            }
+            android.media.AudioDeviceInfo[] outs =
+                    am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS);
+            if (outs == null) {
+                return null;
+            }
+            for (android.media.AudioDeviceInfo d : outs) {
+                int t = d.getType();
+                if (t != android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        && t != android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                    continue;
+                }
+                String addr = d.getAddress();
+                if (addr == null) {
+                    continue;
+                }
+                for (BatteryService.Info i : data) {
+                    if (addr.equalsIgnoreCase(i.address)) {
+                        return i;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private void setArt(ImageView view, Bitmap bmp) {
