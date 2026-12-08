@@ -110,6 +110,22 @@ adb shell am start -n com.gujiu.btbattery/.ProbeActivity --es name realme --ei t
 adb logcat -s BTPROBE
 ```
 
+### 扫描策略
+
+早期版本是「遍历所有已配对设备、逐台串行试四条路径」，8 台设备里有一半是关机的，每台白等 6 秒超时，
+一轮要 50 秒左右。现在改成三点（思路参考 BatteryHub 的 `poll_collections`——它只处理当前有活接口的设备）：
+
+1. **只探在线设备**：用 `BluetoothManager.getConnectedDevices()` + HEADSET/A2DP profile 代理取「当前真正连着」的集合，
+   离线的直接跳过，不再为它等超时。
+2. **并行探测**：每台设备一个线程（固定 6 线程池），互不等待，总耗时 ≈ 最慢那一台。
+3. **记住有效路径**：每台设备上次成功的路径（TL / BAS / HID / HFP）存起来，下轮优先走它，避免反复重试死路。
+
+效果：**50 秒 → 2.4 秒**（8 台配对设备、2 台在线）。日志里每次扫描会打一行
+`scan 2384ms, online=3, shown=2`。
+
+> 注意：`getConnectedDevices(HEADSET/A2DP)` 必须先拿到 profile 代理才有返回值，
+> 代理是异步的；在代理就绪前，音频类设备按「先探着」处理，否则纯经典蓝牙的耳机会被误判为离线。
+
 ## 已知限制
 
 - **Android 16 会把同一应用的多条通知合并**成一张卡片（`AUTOGROUP`），状态栏只显示一个图标。这是系统行为，应用层关不掉。

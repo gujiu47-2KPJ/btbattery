@@ -114,6 +114,24 @@ adb logcat -s BTPROBE
 # other modes: --ei sdp 1 | --ei exp 1 | --ei at 1 | --ei auto 1 | --ei transport 1
 ```
 
+### How scanning works
+
+The early version walked every paired device and tried four paths sequentially. Half of the eight paired devices
+were switched off, so each cost a six-second timeout and one round took about 50 seconds. It now does three things
+(the idea comes from BatteryHub's `poll_collections`, which only touches devices with a live interface):
+
+1. **Probe only what is online.** `BluetoothManager.getConnectedDevices()` plus HEADSET/A2DP profile proxies give
+   the set of devices that are actually connected; offline ones are skipped instead of waited on.
+2. **Probe in parallel.** One thread per device (fixed pool of six), so the round takes as long as the slowest device.
+3. **Remember the working path.** The path that last succeeded for a device (TL / BAS / HID / HFP) is stored and tried
+   first next time, so dead ends are not retried over and over.
+
+Result: **50 s → 2.4 s** (eight paired devices, two online). Each round logs one line,
+`scan 2384ms, online=3, shown=2`.
+
+> `getConnectedDevices(HEADSET/A2DP)` returns nothing until the profile proxy is ready, and the proxy is async.
+> Before it is ready, audio devices are probed anyway — otherwise a classic-only headset would be mistaken for offline.
+
 ## Known limitations
 
 - **Android 16 bundles multiple notifications from one app** into a single card (`AUTOGROUP`), so the status bar shows one icon. That is system behaviour and cannot be disabled by an app.

@@ -6,6 +6,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
@@ -13,6 +14,7 @@ import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothHeadset;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
@@ -41,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 public class BatteryService extends Service {
@@ -50,8 +53,8 @@ public class BatteryService extends Service {
     static final boolean SP_PROBE_ENABLED = false;
     /** 手写笔电量系统已自带显示，跳过（想恢复改成 false）。 */
     static final boolean SKIP_PEN = true;
-    static final long PERIOD = 120_000L;
-    private static final long GATT_TIMEOUT_S = 6;
+    static final long PERIOD = 60_000L;
+    private static final long GATT_TIMEOUT_S = 4;
 
     private static final UUID BAS = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
     private static final UUID LEVEL = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
@@ -93,6 +96,18 @@ public class BatteryService extends Service {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
+    /** 并行探测线程池：每台设备一条，互不等待 */
+    private final ExecutorService workers = Executors.newFixedThreadPool(6);
+    /** 经典蓝牙的 profile 代理：只有拿到代理，getConnectedDevices 才会返回 A2DP/HFP 设备 */
+    private BluetoothHeadset headsetProxy;
+    private BluetoothA2dp a2dpProxy;
+    /** 记住每台设备上次成功的路径，避免每次重试死路 */
+    private static final Map<String, Integer> BEST_PATH = new ConcurrentHashMap<>();
+
+    static final int PATH_TL = 0;
+    static final int PATH_BAS = 1;
+    static final int PATH_HID = 2;
+    static final int PATH_HFP = 3;
     private BroadcastReceiver receiver;
     private volatile boolean scanning = false;
 
@@ -136,8 +151,58 @@ public class BatteryService extends Service {
         filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
         registerReceiver(receiver, filter);
 
+        initProxies();
         scan();
         handler.postDelayed(tick, PERIOD);
+    }
+
+    /** 拿 HEADSET / A2DP 的 profile 代理（异步，拿到之前经典设备按"先探着"处理） */
+    private void initProxies() {
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (adapter == null) {
+            return;
+        }
+        try {
+            adapter.getProfileProxy(this, new BluetoothProfile.ServiceListener() {
+                @Override
+                public void onServiceConnected(int profile, BluetoothProfile proxy) {
+                    if (profile == BluetoothProfile.HEADSET) {
+                        headsetProxy = (BluetoothHeadset) proxy;
+                    } else if (profile == BluetoothProfile.A2DP) {
+                        a2dpProxy = (BluetoothA2dp) proxy;
+                    }
+                }
+
+                @Override
+                public void onServiceDisconnected(int profile) {
+                    if (profile == BluetoothProfile.HEADSET) {
+                        headsetProxy = null;
+                    } else if (profile == BluetoothProfile.A2DP) {
+                        a2dpProxy = null;
+                    }
+                }
+            }, BluetoothProfile.HEADSET);
+            adapter.getProfileProxy(this, new BluetoothProfile.ServiceListener() {
+                @Override
+                public void onServiceConnected(int profile, BluetoothProfile proxy) {
+                    if (profile == BluetoothProfile.HEADSET) {
+                        headsetProxy = (BluetoothHeadset) proxy;
+                    } else if (profile == BluetoothProfile.A2DP) {
+                        a2dpProxy = (BluetoothA2dp) proxy;
+                    }
+                }
+
+                @Override
+                public void onServiceDisconnected(int profile) {
+                    if (profile == BluetoothProfile.HEADSET) {
+                        headsetProxy = null;
+                    } else if (profile == BluetoothProfile.A2DP) {
+                        a2dpProxy = null;
+                    }
+                }
+            }, BluetoothProfile.A2DP);
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -184,104 +249,235 @@ public class BatteryService extends Service {
         pool.execute(new Runnable() {
             @Override
             public void run() {
+                long t0 = System.currentTimeMillis();
+                Set<String> online = new HashSet<>();
                 try {
+                    online = connectedAddresses(BatteryService.this);
                     List<BluetoothDevice> list = bonded(BatteryService.this);
+                    List<BluetoothDevice> targets = new ArrayList<>();
+
                     for (BluetoothDevice d : list) {
                         String addr = d.getAddress();
                         String name = safeName(d);
                         int type = classify(name, d);
-                        int lvl = -1;
-                        String detail = null;
 
-                        // 手写笔由系统自带（com.lenovo.penservice）在状态栏显示，这里不再重复
+                        // 手写笔由系统自带（com.lenovo.penservice）显示，不重复
                         if (SKIP_PEN && type == TYPE_PEN) {
                             DEVICES.remove(addr);
                             continue;
                         }
-
-                        // 1) 私有协议优先：realme / OPPO / OnePlus 的 TL 协议（SPP 0x0106）
-                        if (type == TYPE_HEADSET && isTlBrand(name)) {
-                            int[] buds = RealmeBuds.read(d);
-                            if (buds != null) {
-                                int left = buds[0];
-                                int right = buds[1];
-                                int caseLvl = buds[2];
-                                lvl = Math.max(left, right);
-                                if (lvl < 0) {
-                                    lvl = caseLvl;
-                                }
-                                detail = "L " + (left >= 0 ? left + "%" : "--")
-                                        + " · R " + (right >= 0 ? right + "%" : "--")
-                                        + (caseLvl >= 0 ? " · 仓 " + caseLvl + "%" : "");
-                            }
-                        }
-
-                        // 2) 兜底一：标准电池服务 0x180F（手写笔、狼蛛键盘等走这条）
-                        if (lvl < 0) {
-                            lvl = readLevel(BatteryService.this, d);
-                        }
-
-                        // 3) 兜底二：BLE HID Feature Report 私有协议（英菲克 IN9 等）
-                        if (lvl < 0 && HidVendor.isInphic(name)) {
-                            lvl = HidVendor.readInphic(BatteryService.this, d);
-                        }
-
-                        // 4) BR/EDR 单模头戴：假冒 HFP AG 走苹果私有扩展，套出 AT+IPHONEACCEV
-                        if (lvl < 0 && type == TYPE_HEADSET) {
-                            int hfp = HfpAg.read(d, null);
-                            if (hfp >= 0) {
-                                lvl = hfp;
-                            }
-                        }
-
-                        // 5) 兜底四：SPP 厂商通道探测（实测 CIYINSO 的通道是回显，默认关）
-                        if (lvl < 0 && type == TYPE_HEADSET && SP_PROBE_ENABLED) {
-                            int[] buds = SppVendor.readBattery(d);
-                            if (buds != null) {
-                                int left = buds[0];
-                                int right = buds[1];
-                                int caseLvl = buds[2];
-                                lvl = Math.max(left, right);
-                                if (lvl < 0) {
-                                    lvl = caseLvl;
-                                }
-                                detail = "L " + (left >= 0 ? left + "%" : "--")
-                                        + " · R " + (right >= 0 ? right + "%" : "--")
-                                        + (caseLvl >= 0 ? " · 仓 " + caseLvl + "%" : "");
-                            }
-                        }
-
-                        if (lvl >= 0) {
-                            Info info = new Info();
-                            info.name = name;
-                            info.address = addr;
-                            info.level = lvl;
-                            info.type = type;
-                            info.detail = detail;
-                            info.notifId = 2000 + (Math.abs(addr.hashCode()) % 100000);
-                            DEVICES.put(addr, info);
-                        } else {
+                        // 只探在线设备：离线的立刻移除，不再为它白等超时
+                        boolean classicKnown = headsetProxy != null || a2dpProxy != null;
+                        boolean unknownButAudio = !classicKnown && type == TYPE_HEADSET;
+                        if (!online.isEmpty() && !online.contains(addr) && !unknownButAudio) {
                             DEVICES.remove(addr);
+                            continue;
                         }
-                        handler.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                sync();
-                            }
-                        });
+                        targets.add(d);
                     }
+
+                    if (!targets.isEmpty()) {
+                        final CountDownLatch latch = new CountDownLatch(targets.size());
+                        for (final BluetoothDevice d : targets) {
+                            workers.execute(new Runnable() {
+                                @Override
+                                public void run() {
+                                    try {
+                                        probe(d);
+                                    } catch (Throwable ignored) {
+                                    } finally {
+                                        latch.countDown();
+                                    }
+                                }
+                            });
+                        }
+                        latch.await(25, TimeUnit.SECONDS);
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    scanning = false;
+                    android.util.Log.i("BTBAT", "scan " + (System.currentTimeMillis() - t0)
+                            + "ms, online=" + online.size() + ", shown=" + DEVICES.size());
                     handler.post(new Runnable() {
                         @Override
                         public void run() {
                             sync();
                         }
                     });
-                } catch (Throwable ignored) {
-                } finally {
-                    scanning = false;
                 }
             }
         });
+    }
+
+    /** 探一台设备：优先走上次成功的路径，失败再依次退让。 */
+    private void probe(BluetoothDevice d) {
+        String addr = d.getAddress();
+        String name = safeName(d);
+        int type = classify(name, d);
+
+        int lvl = -1;
+        String detail = null;
+
+        for (int path : pathOrder(addr, type, name)) {
+            Result r = runPath(path, d, name);
+            if (r != null) {
+                lvl = r.level;
+                detail = r.detail;
+                BEST_PATH.put(addr, path);
+                break;
+            }
+        }
+
+        if (lvl < 0) {
+            // 设备在线但这次读不到（可能在睡觉）：保留上一次的值，别让图标闪掉
+            return;
+        }
+        Info info = new Info();
+        info.name = name;
+        info.address = addr;
+        info.level = lvl;
+        info.type = type;
+        info.detail = detail;
+        info.notifId = 2000 + (Math.abs(addr.hashCode()) % 100000);
+        DEVICES.put(addr, info);
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                sync();
+            }
+        });
+    }
+
+    static class Result {
+        int level;
+        String detail;
+    }
+
+    private Result runPath(int path, BluetoothDevice d, String name) {
+        Result r = null;
+        switch (path) {
+            case PATH_TL: {
+                int[] buds = RealmeBuds.read(d);
+                if (buds != null) {
+                    r = budsResult(buds);
+                }
+                break;
+            }
+            case PATH_BAS: {
+                int v = readLevel(BatteryService.this, d);
+                if (v >= 0) {
+                    r = new Result();
+                    r.level = v;
+                }
+                break;
+            }
+            case PATH_HID: {
+                int v = HidVendor.readInphic(BatteryService.this, d);
+                if (v >= 0) {
+                    r = new Result();
+                    r.level = v;
+                }
+                break;
+            }
+            case PATH_HFP: {
+                int v = HfpAg.read(d, null);
+                if (v >= 0) {
+                    r = new Result();
+                    r.level = v;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        return r;
+    }
+
+    private static Result budsResult(int[] buds) {
+        int left = buds[0];
+        int right = buds[1];
+        int caseLvl = buds[2];
+        int lvl = Math.max(left, right);
+        if (lvl < 0) {
+            lvl = caseLvl;
+        }
+        if (lvl < 0) {
+            return null;
+        }
+        Result r = new Result();
+        r.level = lvl;
+        r.detail = "L " + (left >= 0 ? left + "%" : "--")
+                + " · R " + (right >= 0 ? right + "%" : "--")
+                + (caseLvl >= 0 ? " · 仓 " + caseLvl + "%" : "");
+        return r;
+    }
+
+    /** 每台设备的路径优先级；上次成功的排最前，避免每次都重试死路。 */
+    private int[] pathOrder(String addr, int type, String name) {
+        int[] base;
+        if (type == TYPE_HEADSET) {
+            base = isTlBrand(name) ? new int[]{PATH_TL, PATH_HFP, PATH_BAS}
+                    : new int[]{PATH_HFP, PATH_BAS};
+        } else if (HidVendor.isInphic(name)) {
+            base = new int[]{PATH_BAS, PATH_HID};
+        } else {
+            base = new int[]{PATH_BAS};
+        }
+        Integer best = BEST_PATH.get(addr);
+        if (best == null || best == base[0]) {
+            return base;
+        }
+        int[] reordered = new int[base.length];
+        reordered[0] = best;
+        int i = 1;
+        for (int p : base) {
+            if (p != best && i < reordered.length) {
+                reordered[i++] = p;
+            }
+        }
+        return reordered;
+    }
+
+    /** 当前真正连着的设备（GATT / HFP / A2DP 任一路在线）。 */
+    Set<String> connectedAddresses(Context ctx) {
+        Set<String> out = new HashSet<>();
+        try {
+            android.bluetooth.BluetoothManager bm = ctx.getSystemService(android.bluetooth.BluetoothManager.class);
+            if (bm == null) {
+                return out;
+            }
+            int[] profiles = {BluetoothProfile.GATT, BluetoothProfile.GATT_SERVER,
+                    BluetoothProfile.HEADSET, BluetoothProfile.A2DP};
+            for (int p : profiles) {
+                try {
+                    List<BluetoothDevice> l = bm.getConnectedDevices(p);
+                    if (l != null) {
+                        for (BluetoothDevice d : l) {
+                            out.add(d.getAddress());
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (headsetProxy != null) {
+                try {
+                    for (BluetoothDevice d : headsetProxy.getConnectedDevices()) {
+                        out.add(d.getAddress());
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (a2dpProxy != null) {
+                try {
+                    for (BluetoothDevice d : a2dpProxy.getConnectedDevices()) {
+                        out.add(d.getAddress());
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     private synchronized void sync() {
