@@ -61,6 +61,14 @@ public class MediaWatcher extends NotificationListenerService {
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
+        if (AppState.isStopped(this)) {
+            stopSelf();
+            return;
+        }
+        if (AppState.isStopped(this)) {
+            stopSelf();
+            return;
+        }
         try {
             mgr = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
             ComponentName me = new ComponentName(this, MediaWatcher.class);

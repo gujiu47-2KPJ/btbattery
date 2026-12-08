@@ -222,6 +222,14 @@ public class BatteryService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (AppState.isStopped(this)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (AppState.isStopped(this)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent != null && "refresh".equals(intent.getAction())) {
             scan();
         }
@@ -246,6 +254,21 @@ public class BatteryService extends Service {
     }
 
     /** 前台服务必须有个通知；真通知由 sync() 补上 */
+
+    /** 通知栏「停止」按钮 */
+    private android.app.PendingIntent stopIntent() {
+        Intent stop = new Intent(this, StopReceiver.class);
+        return PendingIntent.getBroadcast(this, 1001, stop,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private Notification.Action stopAction() {
+        android.graphics.drawable.Icon icon = android.graphics.drawable.Icon.createWithResource(
+                this, android.R.drawable.ic_menu_close_clear_cancel);
+        return new Notification.Action.Builder(icon, "停止服务", stopIntent()).build();
+    }
+
+
     private Notification placeholder() {
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_device)
@@ -253,6 +276,7 @@ public class BatteryService extends Service {
                 .setContentText("正在扫描…")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .addAction(stopAction())
                 .build();
     }
 
@@ -624,6 +648,7 @@ public class BatteryService extends Service {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(pi)
+                .addAction(stopAction())
                 .build();
     }
 
@@ -670,6 +695,7 @@ public class BatteryService extends Service {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(pi)
+                .addAction(stopAction())
                 .build();
     }
 

@@ -12,7 +12,7 @@ public class BootReceiver extends BroadcastReceiver {
         boolean wake = Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || "android.intent.action.QUICKBOOT_POWERON".equals(action)
                 || "android.intent.action.LOCKED_BOOT_COMPLETED".equals(action);
-        if (!wake) {
+        if (!wake || AppState.isStopped(ctx)) {
             return;
         }
         try {

@@ -23,6 +23,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // 用户重新打开 App = 重新启用，撤销上次的"停止服务"
+        AppState.setStopped(this, false);
+        // 用户重新打开 App = 重新启用，撤销上次的"停止服务"
+        AppState.setStopped(this, false);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.WHITE);
