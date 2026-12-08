@@ -192,7 +192,7 @@ public final class Pill {
                     case MotionEvent.ACTION_UP:
                         if (dragged) {
                             SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
-                            sp.edit().putInt("x", lp.x).putInt("y", lp.y).apply();
+                            sp.edit().putInt("x2", lp.x).putInt("y2", lp.y).apply();
                         }
                         return dragged;
                     default:
@@ -216,8 +216,14 @@ public final class Pill {
                 android.graphics.PixelFormat.TRANSLUCENT);
         // 岛形：水平居中，贴着状态栏下沿
         lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        lp.x = sp.getInt("x", 0);
-        lp.y = sp.getInt("y", statusBarHeight() - dp(2));
+        int w = ctx.getResources().getDisplayMetrics().widthPixels;
+        lp.x = sp.getInt("x2", 0);
+        lp.y = sp.getInt("y2", statusBarHeight() - dp(2));
+        // 越界保护：老版本存的是 START 重力下的坐标，换重力后会跑到屏幕外
+        if (Math.abs(lp.x) > w || lp.y < 0 || lp.y > dp(200)) {
+            lp.x = 0;
+            lp.y = statusBarHeight() - dp(2);
+        }
         return lp;
     }
 
