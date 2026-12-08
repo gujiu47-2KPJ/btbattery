@@ -115,6 +115,7 @@ public class BatteryService extends Service {
     static final int PATH_BAS = 1;
     static final int PATH_HID = 2;
     static final int PATH_HFP = 3;
+    static final int PATH_SYS = 4;
     private BroadcastReceiver receiver;
     private Pill pill;
     private volatile boolean scanning = false;
@@ -370,6 +371,14 @@ public class BatteryService extends Service {
     private Result runPath(int path, BluetoothDevice d, String name) {
         Result r = null;
         switch (path) {
+            case PATH_SYS: {
+                int v = SysBattery.read(d);
+                if (v >= 0) {
+                    r = new Result();
+                    r.level = v;
+                }
+                break;
+            }
             case PATH_TL: {
                 int[] buds = RealmeBuds.read(d);
                 if (buds != null) {
@@ -430,12 +439,12 @@ public class BatteryService extends Service {
     private int[] pathOrder(String addr, int type, String name) {
         int[] base;
         if (type == TYPE_HEADSET) {
-            base = isTlBrand(name) ? new int[]{PATH_TL, PATH_HFP, PATH_BAS}
-                    : new int[]{PATH_HFP, PATH_BAS};
+            base = isTlBrand(name) ? new int[]{PATH_SYS, PATH_TL, PATH_HFP, PATH_BAS}
+                    : new int[]{PATH_SYS, PATH_HFP, PATH_BAS};
         } else if (HidVendor.isInphic(name)) {
-            base = new int[]{PATH_BAS, PATH_HID};
+            base = new int[]{PATH_SYS, PATH_BAS, PATH_HID};
         } else {
-            base = new int[]{PATH_BAS};
+            base = new int[]{PATH_SYS, PATH_BAS};
         }
         Integer best = BEST_PATH.get(addr);
         if (best == null || best == base[0]) {

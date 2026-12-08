@@ -90,6 +90,24 @@ public class ProbeActivity extends Activity {
             listenVendorAt();
             return;
         }
+        if (getIntent().getIntExtra("sys", 0) == 1) {
+            try {
+                java.lang.reflect.Method m = dev.getClass().getMethod("getBatteryLevel");
+                Object v = m.invoke(dev);
+                line("getBatteryLevel() = " + v);
+            } catch (Throwable t) {
+                line("getBatteryLevel 不可用: " + t);
+            }
+            try {
+                java.lang.reflect.Method m2 = dev.getClass().getMethod("getBatteryLevel",
+                        int.class);
+                line("有带参重载");
+                m2 = null;
+            } catch (Throwable ignored) {
+            }
+            finishProbe();
+            return;
+        }
         if (getIntent().getIntExtra("ag", 0) == 1) {
             StringBuilder log = new StringBuilder();
             line("---- 假冒 HFP AG ----");

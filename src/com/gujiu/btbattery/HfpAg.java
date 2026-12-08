@@ -40,7 +40,7 @@ public final class HfpAg {
 
             StringBuilder line = new StringBuilder();
             byte[] buf = new byte[256];
-            long deadline = System.currentTimeMillis() + 15_000;
+            long deadline = System.currentTimeMillis() + 6_000;
             int level = -1;
 
             while (System.currentTimeMillis() < deadline) {
