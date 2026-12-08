@@ -226,8 +226,15 @@ public class BatteryService extends Service {
                             lvl = HidVendor.readInphic(BatteryService.this, d);
                         }
 
-                        // 4) 兜底三：SPP 厂商通道探测。实测 CIYINSO Mars Max 只暴露一个回显通道，
-                        //    没有可用协议，所以默认不跑（每台设备会白等十几秒）；需要时用 ProbeActivity 手动探。
+                        // 4) BR/EDR 单模头戴：假冒 HFP AG 走苹果私有扩展，套出 AT+IPHONEACCEV
+                        if (lvl < 0 && type == TYPE_HEADSET) {
+                            int hfp = HfpAg.read(d, null);
+                            if (hfp >= 0) {
+                                lvl = hfp;
+                            }
+                        }
+
+                        // 5) 兜底四：SPP 厂商通道探测（实测 CIYINSO 的通道是回显，默认关）
                         if (lvl < 0 && type == TYPE_HEADSET && SP_PROBE_ENABLED) {
                             int[] buds = SppVendor.readBattery(d);
                             if (buds != null) {

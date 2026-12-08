@@ -90,6 +90,15 @@ public class ProbeActivity extends Activity {
             listenVendorAt();
             return;
         }
+        if (getIntent().getIntExtra("ag", 0) == 1) {
+            StringBuilder log = new StringBuilder();
+            line("---- 假冒 HFP AG ----");
+            int lvl = HfpAg.read(dev, log);
+            line(log.toString());
+            line("电量 = " + lvl);
+            finishProbe();
+            return;
+        }
         int transport = getIntent().getIntExtra("transport", BluetoothDevice.TRANSPORT_LE);
         connect(dev, transport);
     }

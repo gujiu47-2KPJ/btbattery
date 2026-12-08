@@ -27,9 +27,12 @@ Tried in order; the next one runs only if the previous fails.
 | 1 | Vendor SPP | RFCOMM `00001101-…` + TL protocol | realme / OPPO / OnePlus earbuds |
 | 2 | Standard Battery Service | GATT `0x180F` / `0x2A19` | stylus, most BLE HID keyboards and mice |
 | 3 | HID private protocol | BLE HID `0x2A4E` Feature Report | devices that need an active query (Inphic IN9) |
-| 4 | SPP channel probing | enumerate vendor RFCOMM channels | BR/EDR-only headsets (diagnostic only) |
+| 4 | **Fake HFP AG** | RFCOMM `0x111E` + Apple's private extension | **BR/EDR-only headsets (CIYINSO Mars Max)** |
+| 5 | SPP channel probing | enumerate vendor RFCOMM channels | diagnostic only, off by default |
 
-Path 4 is a **probe**: devices such as the CIYINSO Mars Max are BR/EDR-only with no public protocol, so the app lists every non-standard RFCOMM channel, tries to connect to each, and captures two seconds of raw bytes. `ProbeActivity` prints the result — you need that data before you can write a parser.
+Path 5 is a **probe**: for a completely unknown device the app lists every non-standard RFCOMM channel,
+tries to connect to each, and captures two seconds of raw bytes. `ProbeActivity` prints the result —
+you need that data before you can write a parser.
 
 ### Protocol details
 
@@ -53,6 +56,22 @@ reply:   buf[2]==0x20 echo, buf[6]!=0 means valid
 ```
 
 **AULA keyboards**: the official app reads the level from the system's standard Bluetooth battery service, so there is no private protocol — path 2 covers it.
+
+**Fake HFP AG (Apple's private extension)** — `HfpAg.java`
+
+BR/EDR-only headsets have neither LE nor GATT. Windows can show their battery because its Bluetooth stack
+gets the level over HFP. You can walk that path yourself: connect to the headset's HFP AG channel, answer the
+AT commands by the book, and let it believe the other side is an iPhone:
+
+```
+HF (headset) -> AG (us):  AT+XAPL=ABCD-1234-0100,10      (declare an Apple accessory)
+AG (us)      -> HF:       +XAPL=iPhone,7                 (pretend to be an iPhone)
+HF (headset) -> AG (us):  AT+IPHONEACCEV=1,1,9           (level bucket 9 = 100%)
+```
+
+The level is a 0..9 bucket, mapped to `(n+1)*10` percent. Measured on a CIYINSO Mars Max: `9 -> 100%`,
+identical to what BatteryHub shows on Windows. This connection is separate from the system's own HFP link,
+so audio playback is not disturbed.
 
 > Why BLE HID can carry a Feature Report: the Report characteristic `0x2A4E` inside the HID service `0x1812` is the BLE equivalent of Windows' `HidD_SetFeature` / `HidD_GetFeature`, so frames reverse-engineered on Windows can be reused as-is.
 
@@ -102,16 +121,18 @@ adb logcat -s BTPROBE
 - **A realme earbud accepts only one control connection at a time** — close realme Link on your phone, or the read fails.
 - realme earbuds refuse a generic LE GATT connection, so the standard battery service is a dead end for them; only SPP works.
 - Inphic protocols differ between generations (IN9 is an active Feature Report query, IN10 pushes Input Reports). Only IN9 is implemented.
-- CIYINSO Mars Max and cheap single-connection BLE keyboards **cannot be read** by a third-party app — see the table below.
 
 ### Devices that could not be read (so you don't repeat the work)
 
 | Device | Symptom | Why |
 |---|---|---|
-| CIYINSO Mars Max (headset) | no LE, GATT over BR/EDR returns 133, vendor SPP channel is an echo, vendor AT broadcast silent for 45s | it only speaks Apple's private `AT+IPHONEACCEV`, which the system consumes and never exposes; bit 8 (HF Indicators) of its `BRSF` is not set either |
 | Cheap BLE membrane keyboard | has `0x180F/0x2A19`, but a third-party app cannot connect (`status=147` / no callback); the one successful attempt got `status=10` reading `0x2A19` | firmware allows a single GATT client and the system's HID host already holds the link |
 
 Unless you root the device and capture HCI (`btsnoop_hci.log`), these levels are out of reach.
+
+> The CIYINSO Mars Max was originally in this list too — no LE, GATT over BR/EDR returned 133, its vendor SPP
+> channel was an echo, and the vendor AT broadcast stayed silent for 45s. It turned out to report over Apple's
+> private HFP extension, which the "fake AG" path above now covers.
 
 ### Pitfall: `getBondedDevices()` returns empty
 

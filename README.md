@@ -27,11 +27,11 @@ Lenovo Tab Pen Pro  手写笔 · 100%
 | 1 | 厂商私有 SPP | RFCOMM `00001101-…` + TL 协议 | realme / OPPO / OnePlus 耳机 |
 | 2 | 标准电池服务 | GATT `0x180F` / `0x2A19` | 手写笔、多数 BLE HID 键盘鼠标 |
 | 3 | HID 私有协议 | BLE HID `0x2A4E` Feature Report | 英菲克 IN9 等需要主动查询的设备 |
-| 4 | SPP 通道探测 | 枚举厂商 RFCOMM 通道试连抓包 | BR/EDR 单模头戴（如 CIYINSO Mars Max） |
+| 4 | **假冒 HFP AG** | RFCOMM `0x111E` + 苹果私有扩展 | **BR/EDR 单模头戴（CIYINSO Mars Max）** |
+| 5 | SPP 通道探测 | 枚举厂商 RFCOMM 通道试连抓包 | 诊断用，默认关闭 |
 
-第 4 条是**探测型**：CIYINSO Mars Max 这类 BR/EDR 单模设备既没有 LE 也没有公开协议，
-代码会把它暴露的所有非标准 RFCOMM 通道列出来、逐个试连、抓 2 秒原始字节，
-再用 `ProbeActivity` 把结果打出来 —— 拿到数据后才能补具体的解析规则。
+第 5 条是**探测型**：遇到完全未知的设备时，代码会把它暴露的所有非标准 RFCOMM 通道列出来、
+逐个试连、抓 2 秒原始字节，再用 `ProbeActivity` 把结果打出来 —— 拿到数据后才能补解析规则。
 
 ### 协议细节
 
@@ -55,6 +55,20 @@ Lenovo Tab Pen Pro  手写笔 · 100%
 ```
 
 **狼蛛 AULA**：官方软件读电量直接用系统标准蓝牙电池服务，没有私有协议 —— 走第 2 条即可。
+
+**HFP 假冒 AG（苹果私有扩展）** —— `HfpAg.java`
+
+BR/EDR 单模头戴既没有 LE 也没有 GATT，Windows 能显示它们的电量是因为系统蓝牙栈通过 HFP 拿到了电平。
+这条路可以自己走一遍：连到耳机的 HFP AG 通道，按规范应答 AT 指令，让它以为对面是 iPhone：
+
+```
+HF(耳机) → AG(我们):  AT+XAPL=ABCD-1234-0100,10      （声明苹果配件）
+AG(我们) → HF:        +XAPL=iPhone,7                 （假装是 iPhone）
+HF(耳机) → AG(我们):  AT+IPHONEACCEV=1,1,9           （电量档位 9 = 100%）
+```
+
+电量是 0..9 的档位，映射成 `(n+1)*10` 百分比。实测 CIYINSO Mars Max 报 `9 → 100%`，
+与 Windows 上 BatteryHub 显示的数值一致。这条连接独立于系统那一路，不影响正在播放的音频。
 
 > 为什么 BLE HID 能发 Feature Report：HID 服务 `0x1812` 里的 Report 特征 `0x2A4E` 等价于 Windows 的 `HidD_SetFeature` / `HidD_GetFeature`，所以 Windows 上逆向出来的帧可以原样搬过来。
 
@@ -103,16 +117,18 @@ adb logcat -s BTPROBE
 - **realme 耳机同一时间只接受一个控制连接**，手机上的 realme Link 必须关闭，否则读不到。
 - realme 耳机不接受通用 LE GATT 连接，标准电池服务对它是死路，只能走 SPP。
 - 英菲克不同代次协议不通用（IN9 是 Feature Report 主动查询，IN10 是 Input Report 被动推送），代码目前只实现了 IN9。
-- **CIYINSO Mars Max 这类 BR/EDR 单模头戴没有公开协议**，目前只能探测不能解析，需要抓包后补规则。
 
-### 实测读不到的两类设备（供参考，别重复踩坑）
+### 实测读不到的设备（供参考，别重复踩坑）
 
 | 设备 | 现象 | 原因 |
 |---|---|---|
-| CIYINSO Mars Max（瓷音未来头戴） | LE 无、GATT over BR/EDR 返回 133、SPP 厂商通道是回显、厂商 AT 广播 45 秒无事件 | 只走苹果私有 `AT+IPHONEACCEV`，系统消费后不给 App；`BRSF` 的 bit8（HF Indicators）也没置位 |
 | 廉价 BLE 薄膜键盘 | 有 `0x180F/0x2A19`，但第三方连不上（`status=147` / 无回调），唯一成功一次读 `0x2A19` 返回 `status=10` | 固件只允许单个 GATT 客户端，系统 HID host 占着链路 |
 
-这两类在 Android 上除非 root 抓 HCI（`btsnoop_hci.log`），否则拿不到电量。
+这类设备除非 root 抓 HCI（`btsnoop_hci.log`），否则拿不到电量。
+
+> CIYINSO Mars Max 最初也被归到「读不到」——LE 无、GATT over BR/EDR 返回 133、厂商 SPP 是回显口、
+> 厂商 AT 广播 45 秒零事件。后来发现它的电量走的是 HFP 苹果私有扩展，用「假冒 AG」的方式拿下了，
+> 见上面的第 4 条路径。
 
 ### 踩过的坑：`getBondedDevices()` 返回空
 
