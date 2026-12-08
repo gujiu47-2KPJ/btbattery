@@ -110,6 +110,9 @@ public class BatteryService extends Service {
     private BluetoothA2dp a2dpProxy;
     /** 记住每台设备上次成功的路径，避免每次重试死路 */
     private static final Map<String, Integer> BEST_PATH = new ConcurrentHashMap<>();
+    /** 失败退避：某条路径刚失败过就先别试，避免每分钟重复开射频连接 */
+    private static final Map<String, Long> FAIL_UNTIL = new ConcurrentHashMap<>();
+    private static final long FAIL_BACKOFF_MS = 5 * 60_000L;
 
     static final int PATH_TL = 0;
     static final int PATH_BAS = 1;
@@ -330,12 +333,22 @@ public class BatteryService extends Service {
         String detail = null;
 
         for (int path : pathOrder(addr, type, name)) {
+            String key = addr + "#" + path;
+            Long until = FAIL_UNTIL.get(key);
+            if (until != null && System.currentTimeMillis() < until) {
+                continue;
+            }
             Result r = runPath(path, d, name);
             if (r != null) {
                 lvl = r.level;
                 detail = r.detail;
                 BEST_PATH.put(addr, path);
+                FAIL_UNTIL.remove(key);
                 break;
+            }
+            // 只有真正动射频的路径才需要退避，读系统缓存失败是瞬时的，不惩罚
+            if (path != PATH_SYS) {
+                FAIL_UNTIL.put(key, System.currentTimeMillis() + FAIL_BACKOFF_MS);
             }
         }
 
