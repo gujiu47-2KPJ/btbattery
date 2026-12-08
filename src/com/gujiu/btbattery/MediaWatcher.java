@@ -41,6 +41,8 @@ public class MediaWatcher extends NotificationListenerService {
         public boolean playing;
         public long position;
         public long duration;
+        /** 上次取到 position 的墙钟时间，用于按时间推进 */
+        public long posAt;
         public String pkg = "";
 
         public boolean has() {
@@ -151,6 +153,7 @@ public class MediaWatcher extends NotificationListenerService {
             if (ps != null) {
                 i.playing = ps.getState() == PlaybackState.STATE_PLAYING;
                 i.position = ps.getPosition();
+                i.posAt = System.currentTimeMillis();
             }
         } catch (Throwable ignored) {
         }
@@ -233,11 +236,32 @@ public class MediaWatcher extends NotificationListenerService {
                 PlaybackState ps = c.getPlaybackState();
                 if (ps != null) {
                     INFO.playing = ps.getState() == PlaybackState.STATE_PLAYING;
-                    INFO.position = ps.getPosition();
+                    INFO.position = positionOf(ps);
                 }
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    /** 按 speed 和时间差把播放进度推进到「现在」，否则歌词不会走 */
+    private static long positionOf(PlaybackState ps) {
+        long base = ps.getPosition();
+        if (ps.getState() != PlaybackState.STATE_PLAYING) {
+            return base;
+        }
+        long since = ps.getLastPositionUpdateTime();
+        if (since <= 0) {
+            return base;
+        }
+        long delta = System.currentTimeMillis() - since;
+        if (delta < 0 || delta > 24 * 3600_000L) {
+            return base;
+        }
+        float speed = ps.getPlaybackSpeed();
+        if (speed <= 0f) {
+            speed = 1f;
+        }
+        return base + (long) (delta * speed);
     }
 
     private static MediaController instance() {

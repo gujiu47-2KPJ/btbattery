@@ -1,0 +1,5 @@
+{
+  "tag_name": "v0.6.0",
+  "name": "v0.6.0 · 音乐胶囊",
+  "body": "## v0.6.0\n\n顶部胶囊现在**电量 + 音乐二合一**。\n\n### 音乐形态\n- **收起**：专辑封面 + 歌名跑马灯滚动 + 最低电量设备，一行搞定\n- **展开**：大封面、歌名/歌手、进度条、当前歌词（含下一行预览）、上一首/播放暂停/下一首\n- **电量不占额外空间**：展开后设备电量做成小标签嵌在控制行右侧\n\n### 技术\n- `NotificationListenerService` + `MediaSessionManager.getActiveSessions()` 拿 `MediaController`\n- 封面取 `METADATA_KEY_ALBUM_ART`，控制走 `TransportControls`\n- 歌词：按歌名匹配 `Music/lyrics/*.lrc`，解析时间轴按进度高亮\n\n### 修复\n- 崩溃：`update()` 在扫描子线程操作 View（`CalledFromWrongThreadException`）→ 改回主线程\n- 胶囊坐标越界判断收紧，避免历史脏坐标把胶囊丢到屏幕外\n\n### 权限新增\n- 通知使用权（读媒体会话）\n- 所有文件访问（读本地 .lrc）"
+}

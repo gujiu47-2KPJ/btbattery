@@ -25,6 +25,7 @@ public final class Lyrics {
     private static java.io.File appDir;
 
     private static String loadedFor = "";
+    private static long lastTry;
     private static final List<Line> LINES = new ArrayList<>();
 
     private Lyrics() {
@@ -51,10 +52,19 @@ public final class Lyrics {
         if (title == null) {
             title = "";
         }
+        long now = System.currentTimeMillis();
         if (title.equals(loadedFor)) {
-            return !LINES.isEmpty();
+            // 命中缓存：有歌词直接返回；没歌词的每 5 秒重试一次，
+            // 否则用户后来放进来的 .lrc 永远不会被读到
+            if (!LINES.isEmpty()) {
+                return true;
+            }
+            if (now - lastTry < 5000) {
+                return false;
+            }
         }
         loadedFor = title;
+        lastTry = now;
         LINES.clear();
         if (title.isEmpty()) {
             return false;

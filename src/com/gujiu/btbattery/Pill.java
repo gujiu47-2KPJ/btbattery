@@ -54,8 +54,11 @@ public final class Pill {
 
     private ImageView artSmall;
     private ImageView artBig;
-    private TextView compactTitle;
-    private TextView compactBatt;
+    private LinearLayout tickerBox;
+    private LinearLayout tickerTrack;
+    private TextView ticker;
+    private TextView ticker2;
+    private android.animation.ObjectAnimator tickerAnim;
     private TextView bigTitle;
     private TextView bigArtist;
     private TextView lyric1;
@@ -74,7 +77,8 @@ public final class Pill {
     private final Runnable cycle = new Runnable() {
         @Override
         public void run() {
-            if (added && !expanded && !MediaWatcher.INFO.has() && data != null && data.size() > 1) {
+            if (added && !expanded && !MediaWatcher.INFO.has()
+                    && data != null && data.size() > 1) {
                 cursor = (cursor + 1) % data.size();
                 renderCompactBattery();
             }
@@ -179,27 +183,52 @@ public final class Pill {
         artSmall.setLayoutParams(ap);
         artSmall.setVisibility(View.GONE);
         roundClip(artSmall, dp(5));
-        compactRow.addView(artSmall);
+        // 封面已去掉（用户要求简化）
 
-        compactTitle = new TextView(ctx);
-        compactTitle.setTextSize(11f);
-        compactTitle.setTextColor(Color.WHITE);
-        compactTitle.setSingleLine(true);
-        compactTitle.setEllipsize(TextUtils.TruncateAt.MARQUEE);
-        compactTitle.setMarqueeRepeatLimit(-1);
-        compactTitle.setSelected(true);
-        compactTitle.setMaxWidth(dp(150));
-        compactRow.addView(compactTitle);
+        // 固定宽度的文字窗，里面放一条会缓慢左移的文字
+        tickerBox = new LinearLayout(ctx);
+        tickerBox.setOrientation(LinearLayout.HORIZONTAL);
+        tickerBox.setGravity(Gravity.CENTER_VERTICAL);
+        tickerBox.setClipChildren(true);
+        tickerBox.setClipToPadding(true);
+        LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(dp(96), dp(18));
+        tickerBox.setLayoutParams(tbp);
 
-        compactBatt = new TextView(ctx);
-        compactBatt.setTextSize(10f);
-        compactBatt.setTextColor(0xFFB9BBC2);
-        compactBatt.setSingleLine(true);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+        tickerTrack = new LinearLayout(ctx);
+        tickerTrack.setOrientation(LinearLayout.HORIZONTAL);
+        tickerTrack.setGravity(Gravity.CENTER_VERTICAL);
+        // 宽度必须给足：父容器只有 96dp，若用 WRAP_CONTENT 会被量成 96dp，
+        // 第二份文字直接量不出来，滚动时就出现大片空白
+        tickerTrack.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(800), ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 宽度必须给足：父容器只有 96dp，若用 WRAP_CONTENT 会被量成 96dp，
+        // 第二份文字直接量不出来，滚动时就出现大片空白
+        tickerTrack.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(800), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ticker = new TextView(ctx);
+        ticker.setTextSize(11f);
+        ticker.setTextColor(Color.WHITE);
+        ticker.setSingleLine(true);
+        ticker.setEllipsize(null);
+        ticker.setIncludeFontPadding(false);
+        tickerTrack.addView(ticker);
+
+        // 第二份文字：第一份滑出后紧接着从右边接上，避免出现空白胶囊
+        ticker2 = new TextView(ctx);
+        ticker2.setTextSize(11f);
+        ticker2.setTextColor(Color.WHITE);
+        ticker2.setSingleLine(true);
+        ticker2.setEllipsize(null);
+        ticker2.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams t2p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bp.leftMargin = dp(8);
-        compactBatt.setLayoutParams(bp);
-        compactRow.addView(compactBatt);
+        t2p.leftMargin = dp(28);
+        ticker2.setLayoutParams(t2p);
+        tickerTrack.addView(ticker2);
+
+        tickerBox.addView(tickerTrack);
+        compactRow.addView(tickerBox);
 
         root.addView(compactRow);
 
@@ -223,7 +252,7 @@ public final class Pill {
         ap2.rightMargin = dp(8);
         artBig.setLayoutParams(ap2);
         roundClip(artBig, dp(8));
-        head.addView(artBig);
+        // 大封面已去掉
 
         LinearLayout col = new LinearLayout(ctx);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -267,14 +296,14 @@ public final class Pill {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp1.topMargin = dp(6);
         lyric1.setLayoutParams(lp1);
-        mediaBox.addView(lyric1);
+        // 歌词已去掉
 
         lyric2 = new TextView(ctx);
         lyric2.setTextSize(10f);
         lyric2.setTextColor(0xFF6E7278);
         lyric2.setSingleLine(true);
         lyric2.setEllipsize(TextUtils.TruncateAt.END);
-        mediaBox.addView(lyric2);
+
 
         LinearLayout ctrl = new LinearLayout(ctx);
         ctrl.setOrientation(LinearLayout.HORIZONTAL);
@@ -431,15 +460,17 @@ public final class Pill {
         boolean hasMedia = m.has();
 
         if (hasMedia) {
-            artSmall.setVisibility(View.VISIBLE);
-            setArt(artSmall, m.art);
-            compactTitle.setText(m.title);
-            compactTitle.setTextColor(Color.WHITE);
-            compactBatt.setVisibility(View.VISIBLE);
-            compactBatt.setText(lowBatteryText());
+            artSmall.setVisibility(View.GONE);
+            String batt = lowBatteryShort();
+            // 只有真正在播放才滚动；暂停/未播放时静止显示
+            boolean scroll = m.playing;
+            if (batt.isEmpty()) {
+                setTicker(m.title, Color.WHITE, scroll);
+            } else {
+                setTicker(batt + "   ·   " + m.title, Color.WHITE, scroll);
+            }
         } else {
             artSmall.setVisibility(View.GONE);
-            compactBatt.setVisibility(View.GONE);
             renderCompactBattery();
         }
 
@@ -463,7 +494,7 @@ public final class Pill {
 
     private void renderCompactBattery() {
         if (data == null || data.isEmpty()) {
-            compactTitle.setText("无设备");
+            setTicker("无设备", Color.WHITE, false);
             return;
         }
         BatteryService.Info info = data.get(cursor % data.size());
@@ -471,8 +502,80 @@ public final class Pill {
         if (data.size() > 1) {
             text = text + "  " + (cursor % data.size() + 1) + "/" + data.size();
         }
-        compactTitle.setText(text);
-        compactTitle.setTextColor(color(info.level));
+        setTicker(text, color(info.level), false);
+    }
+
+    /**
+     * 固定宽度 + 缓慢左移。
+     * 文字比窗口宽时，从右侧滑入、整条滑出后再从右侧接上，形成循环跑马灯；
+     * 文字放得下就居中不动。
+     */
+    private void setTicker(String text, int textColor) {
+        setTicker(text, textColor, true);
+    }
+
+    private void setTicker(String text, int textColor, boolean allowScroll) {
+        if (ticker == null || tickerBox == null) {
+            return;
+        }
+        if (text == null) {
+            text = "";
+        }
+        if (text.equals(ticker.getTag())) {
+            ticker.setTextColor(textColor);
+            return;
+        }
+        ticker.setTag(text);
+        ticker.setText(text);
+        ticker2.setText(text);
+        ticker.setTextColor(textColor);
+        ticker2.setTextColor(textColor);
+        startTicker(allowScroll);
+    }
+
+    private void startTicker(final boolean allowScroll) {
+        if (tickerAnim != null) {
+            tickerAnim.cancel();
+            tickerAnim = null;
+        }
+        if (tickerTrack != null) {
+            tickerTrack.setTranslationX(0f);
+        }
+        ticker.post(new Runnable() {
+            @Override
+            public void run() {
+                if (tickerBox == null || ticker == null || tickerTrack == null) {
+                    return;
+                }
+                float boxW = tickerBox.getWidth();
+                String text = ticker.getText().toString();
+                float textW = ticker.getPaint().measureText(text);
+                if (boxW <= 0) {
+                    return;
+                }
+                if (!allowScroll || textW <= boxW) {
+                    // 没歌播放 / 放得下：不滚，居中显示
+                    ticker2.setVisibility(View.GONE);
+                    tickerTrack.setTranslationX((boxW - textW) / 2f);
+                    return;
+                }
+                // 放不下：两份文字首尾相接，整体匀速左移，无缝循环
+                ticker2.setVisibility(View.VISIBLE);
+                float step = textW + dp(28);
+                long dur = (long) (step / dp(26) * 1000);
+                if (dur < 2500) {
+                    dur = 2500;
+                }
+                tickerTrack.setTranslationX(0f);
+                tickerAnim = android.animation.ObjectAnimator.ofFloat(
+                        tickerTrack, "translationX", 0f, -step);
+                tickerAnim.setDuration(dur);
+                tickerAnim.setInterpolator(new android.view.animation.LinearInterpolator());
+                tickerAnim.setRepeatMode(android.animation.ValueAnimator.RESTART);
+                tickerAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                tickerAnim.start();
+            }
+        });
     }
 
     private void renderMediaExpanded() {
@@ -480,7 +583,6 @@ public final class Pill {
         if (!m.has()) {
             return;
         }
-        setArt(artBig, m.art);
         bigTitle.setText(m.title);
         bigArtist.setText(m.artist.isEmpty() ? m.album : m.artist);
         btnPlay.setText(m.playing ? "❚❚" : "▶");
@@ -490,17 +592,6 @@ public final class Pill {
             pct = (int) (m.position * 1000 / m.duration);
         }
         progress.setProgress(Math.max(0, Math.min(1000, pct)));
-
-        boolean hasLyric = Lyrics.load(m.title);
-        if (hasLyric) {
-            String cur = Lyrics.current(m.position);
-            String nxt = Lyrics.next(m.position);
-            lyric1.setText(cur == null ? "" : cur);
-            lyric2.setText(nxt == null ? "" : nxt);
-        } else {
-            lyric1.setText("暂无歌词");
-            lyric2.setText("把同名 .lrc 放进 Music/lyrics/ 就能显示");
-        }
 
         battChips.removeAllViews();
         if (data != null) {
@@ -545,6 +636,14 @@ public final class Pill {
             line.addView(val);
             batteryList.addView(line);
         }
+    }
+
+    /** 只取百分比，紧凑显示 */
+    private String lowBatteryShort() {
+        if (data == null || data.isEmpty()) {
+            return "";
+        }
+        return data.get(0).level + "%";
     }
 
     private String lowBatteryText() {
