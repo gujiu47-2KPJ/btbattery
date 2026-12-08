@@ -21,6 +21,30 @@ CIYINSO 100% · realme 100%
 > 联想手写笔的电量系统已自带显示（`com.lenovo.penservice`），所以默认跳过不重复显示，
 > 见 `BatteryService.SKIP_PEN`。
 
+### 音乐胶囊（灵动岛式）
+
+正在播放音乐时，顶部胶囊自动切换成音乐形态，**和电量共用一个胶囊**：
+
+- **收起**：封面 + 歌名（跑马灯滚动）+ 最低电量设备
+- **展开**：大封面、歌名/歌手、进度条、当前歌词、上一首/播放暂停/下一首，设备电量做成小标签嵌在控制行右侧
+
+技术路线：`NotificationListenerService` + `MediaSessionManager.getActiveSessions()` 拿 `MediaController`，
+封面取 `METADATA_KEY_ALBUM_ART`，控制走 `TransportControls`。
+
+歌词：按歌名去 `Music/lyrics/` 找同名 `.lrc`，解析时间轴按进度高亮。没找到就显示提示。
+
+### 音乐胶囊（灵动岛式）
+
+正在播放音乐时，顶部胶囊自动切换成音乐形态，**和电量共用一个胶囊**：
+
+- **收起**：封面 + 歌名（跑马灯滚动）+ 最低电量设备
+- **展开**：大封面、歌名/歌手、进度条、当前歌词、上一首/播放暂停/下一首，设备电量做成小标签嵌在控制行右侧
+
+技术路线：`NotificationListenerService` + `MediaSessionManager.getActiveSessions()` 拿 `MediaController`，
+封面取 `METADATA_KEY_ALBUM_ART`，控制走 `TransportControls`。
+
+歌词：按歌名去 `Music/lyrics/` 找同名 `.lrc`，解析时间轴按进度高亮。没找到就显示提示。
+
 ### 顶部电量胶囊（可选）
 
 除了通知，还有一个**悬浮胶囊**：屏幕顶部一条，把所有设备电量并排显示（`CIYINSO 100% · realme 100%`），

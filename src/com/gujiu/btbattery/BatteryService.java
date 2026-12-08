@@ -164,6 +164,8 @@ public class BatteryService extends Service {
         registerReceiver(receiver, filter);
 
         pill = new Pill(this);
+        Lyrics.init(this);
+        Lyrics.init(this);
         initProxies();
         scan();
         handler.postDelayed(tick, PERIOD);
