@@ -1,0 +1,44 @@
+# 每次 push / PR 都编译一遍 APK，编译不过直接红。
+# 没有单元测试可跑（见 README 的“还能借鉴什么”），但构建本身就是最有价值的回归检查。
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install build-tools and platform
+        run: sdkmanager --install "build-tools;34.0.0" "platforms;android-34"
+
+      - name: Build the APK
+        env:
+          JDK_HOME: ${{ env.JAVA_HOME }}
+          BUILD_TOOLS: ${{ env.ANDROID_HOME }}/build-tools/34.0.0
+          ANDROID_JAR: ${{ env.ANDROID_HOME }}/platforms/android-34/android.jar
+        run: |
+          bash build.sh
+          ls -l build/btbattery.apk
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: btbattery-apk
+          path: build/btbattery.apk
+          if-no-files-found: error
