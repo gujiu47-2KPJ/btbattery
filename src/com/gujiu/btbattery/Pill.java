@@ -38,7 +38,9 @@ import java.util.List;
 public final class Pill {
 
     private static final String PREF = "pill";
-    private static final long CYCLE_MS = 3000;
+    private static final long CYCLE_MS = 5500;
+    private static final long FADE_OUT_MS = 160;
+    private static final long FADE_IN_MS = 220;
     private static final long TICK_MS = 1000;
 
     private final Context ctx;
@@ -86,6 +88,8 @@ public final class Pill {
     private final java.util.Set<String> warned = new java.util.HashSet<>();
     private String warnText = "";
     private long warnUntil;
+    /** 轮播淡出淡入过程中，别让别处的 render 把透明度抢回 1 */
+    private boolean fading;
 
     private final Runnable warnEnd = new Runnable() {
         @Override
@@ -99,12 +103,31 @@ public final class Pill {
         public void run() {
             if (added && !expanded && !MediaWatcher.INFO.has()
                     && data != null && data.size() > 1) {
-                cursor = (cursor + 1) % data.size();
-                renderCompactBattery();
+                nextDevice();
             }
             handler.postDelayed(this, CYCLE_MS);
         }
     };
+
+    /** 换下一台：淡出 → 换字 → 淡入，别硬切，硬切看着很跳 */
+    private void nextDevice() {
+        if (tickerBox == null || data == null || data.isEmpty()) {
+            return;
+        }
+        fading = true;
+        tickerBox.animate().cancel();
+        tickerBox.animate().alpha(0f).setDuration(FADE_OUT_MS).withEndAction(new Runnable() {
+            @Override
+            public void run() {
+                cursor = (cursor + 1) % data.size();
+                renderCompactBattery();
+                fading = false;
+                if (tickerBox != null) {
+                    tickerBox.animate().alpha(1f).setDuration(FADE_IN_MS).start();
+                }
+            }
+        }).start();
+    }
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -699,6 +722,11 @@ public final class Pill {
         }
         setWarnBox(false);
         root.setBackground(round(0xF2000000, 18));
+        // 轮播淡出被打断时，透明图可能停在 0，这里兜一下
+        if (!fading && tickerBox != null && tickerBox.getAlpha() < 1f) {
+            tickerBox.animate().cancel();
+            tickerBox.setAlpha(1f);
+        }
         MediaWatcher.Info m = MediaWatcher.INFO;
         boolean hasMedia = m.has();
 
@@ -741,6 +769,12 @@ public final class Pill {
         expandBox.setVisibility(View.GONE);
         root.setBackground(round(0xF2A3241C, 18));
         setWarnBox(true);
+        if (tickerBox != null) {
+            // 告警必须看得见：打断轮播动画、把透明度拉回来
+            fading = false;
+            tickerBox.animate().cancel();
+            tickerBox.setAlpha(1f);
+        }
         setTickerPlain(warnText, 0xFFFF8A80);
     }
 
