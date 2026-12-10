@@ -60,6 +60,7 @@ public final class Pill {
     private TextView ticker2;
     private android.animation.ObjectAnimator tickerAnim;
     /** 双击后变成的侧边悬浮球 */
+    private TextView ballText;
     private View ball;
     private WindowManager.LayoutParams ballLp;
     private boolean ballMode;
@@ -82,14 +83,25 @@ public final class Pill {
     private final Runnable cycle = new Runnable() {
         @Override
         public void run() {
+            long delay = CYCLE_MS;
             if (added && !expanded && !MediaWatcher.INFO.has()
                     && data != null && data.size() > 1) {
                 cursor = (cursor + 1) % data.size();
                 renderCompactBattery();
+                delay = cycleDelay();
             }
-            handler.postDelayed(this, CYCLE_MS);
+            handler.postDelayed(this, delay);
         }
     };
+
+    /** 只剩 10% 以下时多停一秒，低电量不至于一闪而过 */
+    private long cycleDelay() {
+        if (data == null || data.isEmpty()) {
+            return CYCLE_MS;
+        }
+        BatteryService.Info i = data.get(cursor % data.size());
+        return i.level <= 10 ? CYCLE_MS + 1000 : CYCLE_MS;
+    }
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -162,9 +174,17 @@ public final class Pill {
             }
         } catch (Throwable ignored) {
         }
+        // 没设备连着了，小球也别挂在屏幕上
+        try {
+            if (ballMode && ball != null && wm != null) {
+                wm.removeView(ball);
+            }
+        } catch (Throwable ignored) {
+        }
         added = false;
         root = null;
         expanded = false;
+        ballMode = false;
     }
 
     // ---------------------------------------------------------------- 构建
@@ -202,10 +222,6 @@ public final class Pill {
         tickerTrack = new LinearLayout(ctx);
         tickerTrack.setOrientation(LinearLayout.HORIZONTAL);
         tickerTrack.setGravity(Gravity.CENTER_VERTICAL);
-        // 宽度必须给足：父容器只有 96dp，若用 WRAP_CONTENT 会被量成 96dp，
-        // 第二份文字直接量不出来，滚动时就出现大片空白
-        tickerTrack.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(800), ViewGroup.LayoutParams.WRAP_CONTENT));
         // 宽度必须给足：父容器只有 96dp，若用 WRAP_CONTENT 会被量成 96dp，
         // 第二份文字直接量不出来，滚动时就出现大片空白
         tickerTrack.setLayoutParams(new LinearLayout.LayoutParams(
@@ -456,14 +472,13 @@ public final class Pill {
         ballMode = true;
         expanded = false;
         if (ball == null) {
-            LinearLayout ballBox = new LinearLayout(ctx);
-            ballBox.setGravity(Gravity.CENTER);
-            ImageView icon = new ImageView(ctx);
-            icon.setImageResource(R.drawable.ic_ball);
-            icon.setColorFilter(Color.WHITE);
-            ballBox.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
-            ballBox.setBackground(round(0xF21A1B1E, 16));
-            ball = ballBox;
+            ballText = new TextView(ctx);
+            ballText.setGravity(Gravity.CENTER);
+            ballText.setTextSize(11f);
+            ballText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            ballText.setTextColor(Color.WHITE);
+            ballText.setIncludeFontPadding(false);
+            ball = ballText;
             ball.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -471,8 +486,9 @@ public final class Pill {
                 }
             });
         }
+        applyBall();
         if (ballLp == null) {
-            ballLp = new WindowManager.LayoutParams(dp(32), dp(32),
+            ballLp = new WindowManager.LayoutParams(dp(36), dp(36),
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -484,10 +500,10 @@ public final class Pill {
             ballLp.x = sp.getInt("bx", dp(8));
             ballLp.y = sp.getInt("by", sh / 2);
             // 老版本在 CENTER_VERTICAL 下存的坐标是负值，换 TOP 后会跑到屏幕外
-            if (ballLp.x < 0 || ballLp.x > sw - dp(32)) {
+            if (ballLp.x < 0 || ballLp.x > sw - dp(36)) {
                 ballLp.x = dp(8);
             }
-            if (ballLp.y < 0 || ballLp.y > sh - dp(32)) {
+            if (ballLp.y < 0 || ballLp.y > sh - dp(36)) {
                 ballLp.y = sh / 2;
             }
         }
@@ -540,6 +556,51 @@ public final class Pill {
         }
     }
 
+    /** 小球画成电量数字，颜色随电量走 */
+    private void applyBall() {
+        if (ball == null || ballText == null) {
+            return;
+        }
+        BatteryService.Info i = activeAudio();
+        if (i == null && data != null && !data.isEmpty()) {
+            // 没在放音频：退而显示最低那台，至少别让球空着
+            i = data.get(0);
+            for (BatteryService.Info x : data) {
+                if (x.level < i.level) {
+                    i = x;
+                }
+            }
+        }
+        int lvl = i == null ? -1 : i.level;
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(ballColor(lvl));
+        d.setStroke(dp(1), 0x40FFFFFF);
+        ball.setBackground(d);
+        ballText.setText(lvl < 0 ? "—" : String.valueOf(lvl));
+        ballText.setTextSize(lvl >= 100 ? 9.5f : 11f);
+    }
+
+    /** 电量越低越红，一眼能看出还剩多少 */
+    private static int ballColor(int level) {
+        if (level < 0) {
+            return 0xF21A1B1E;
+        }
+        if (level <= 10) {
+            return 0xFFD7263D;
+        }
+        if (level <= 20) {
+            return 0xFFE8590C;
+        }
+        if (level <= 40) {
+            return 0xFFE0A32E;
+        }
+        if (level <= 70) {
+            return 0xFF3FA845;
+        }
+        return 0xFF1E9E54;
+    }
+
     /** 单击悬浮球：先回到长条胶囊（收起态），再点一次才展开 */
     private void fromBall() {
         if (!ballMode || wm == null) {
@@ -583,6 +644,10 @@ public final class Pill {
 
     private void render() {
         if (!added || root == null) {
+            return;
+        }
+        if (ballMode) {
+            applyBall();
             return;
         }
         MediaWatcher.Info m = MediaWatcher.INFO;
@@ -765,12 +830,6 @@ public final class Pill {
             line.addView(val);
             batteryList.addView(line);
         }
-    }
-
-    /** 只取百分比，紧凑显示 */
-    private String lowBatteryShort() {
-        BatteryService.Info i = activeAudio();
-        return i == null ? "" : i.level + "%";
     }
 
     private String lowBatteryText() {

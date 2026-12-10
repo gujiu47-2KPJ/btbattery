@@ -61,6 +61,8 @@ public class BatteryService extends Service {
     /** 在线但读不到电量的设备（设备名），列在展开视图里，不占图标位。 */
     private static final Map<String, String> UNREADABLE = new ConcurrentHashMap<>();
     static final long PERIOD = 60_000L;
+    /** 一台设备都没有时放慢扫描：没必要每分钟空转开射频，费电 */
+    static final long IDLE_PERIOD = 5 * 60_000L;
     private static final long GATT_TIMEOUT_S = 4;
 
     private static final UUID BAS = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
@@ -127,9 +129,14 @@ public class BatteryService extends Service {
         @Override
         public void run() {
             scan();
-            handler.postDelayed(this, PERIOD);
+            handler.postDelayed(this, period());
         }
     };
+
+    /** 有设备 1 分钟一轮；完全没设备 5 分钟一轮 */
+    private long period() {
+        return (DEVICES.isEmpty() && UNREADABLE.isEmpty()) ? IDLE_PERIOD : PERIOD;
+    }
 
     @Override
     public void onCreate() {
@@ -161,10 +168,10 @@ public class BatteryService extends Service {
         filter.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
         filter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
         filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
         registerReceiver(receiver, filter);
 
         pill = new Pill(this);
-        Lyrics.init(this);
         Lyrics.init(this);
         initProxies();
         scan();
@@ -222,10 +229,6 @@ public class BatteryService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (AppState.isStopped(this)) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
         if (AppState.isStopped(this)) {
             stopSelf();
             return START_NOT_STICKY;
@@ -292,9 +295,22 @@ public class BatteryService extends Service {
                 UNREADABLE.clear();
                 Set<String> online = new HashSet<>();
                 try {
+                    BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                    if (adapter == null || !adapter.isEnabled()) {
+                        // 蓝牙都关了，还留着上一轮的电量只会误导人
+                        DEVICES.clear();
+                        return;
+                    }
                     online = connectedAddresses(BatteryService.this);
                     List<BluetoothDevice> list = bonded(BatteryService.this);
                     List<BluetoothDevice> targets = new ArrayList<>();
+
+                    // profile 代理拿到了就说明「连接列表」是准的：一条都没有 = 真的没设备连着。
+                    // 这时必须清空，否则 getBatteryLevel() 的系统缓存会一直吐旧值。
+                    if (online.isEmpty() && (headsetProxy != null || a2dpProxy != null)) {
+                        DEVICES.clear();
+                        return;
+                    }
 
                     for (BluetoothDevice d : list) {
                         String addr = d.getAddress();
@@ -386,6 +402,7 @@ public class BatteryService extends Service {
             return;
         }
         UNREADABLE.remove(addr);
+        Estimate.feed(BatteryService.this, addr, lvl);
         Info info = new Info();
         info.name = name;
         info.address = addr;
@@ -613,11 +630,16 @@ public class BatteryService extends Service {
         for (int i = 0; i < list.size(); i++) {
             Info info = list.get(i);
             String shortName = shortName(info);
+            String est = Estimate.shortRemain(this, info.address, info.level);
             if (i > 0) {
                 line.append(" · ");
             }
             line.append(shortName).append(' ').append(info.level).append('%');
-            inbox.addLine(shortName + "　" + (info.detail != null ? info.detail : info.level + "%"));
+            if (i == 0 && !est.isEmpty()) {
+                line.append("（").append(est).append('）');
+            }
+            inbox.addLine(shortName + "　" + info.level + "%"
+                    + (est.isEmpty() ? "" : "　" + est));
         }
         // 读不到的在线设备也列出来（不占图标位，只占文字）
         for (String name : UNREADABLE.values()) {
@@ -626,18 +648,16 @@ public class BatteryService extends Service {
 
         String title;
         String text;
+        String lowestEst = Estimate.shortRemain(this, lowest.address, lowest.level);
         if (list.size() == 1) {
             title = lowest.name;
-            text = lowest.detail != null ? lowest.detail : lowest.typeLabel() + " · " + lowest.level + "%";
+            text = lowest.level + "%"
+                    + (lowest.detail != null ? "　" + lowest.detail : "")
+                    + (lowestEst.isEmpty() ? "" : "　·　" + lowestEst);
         } else {
             title = "无线设备电量 · " + list.size() + " 台";
             text = line.toString();
         }
-
-        Intent open = new Intent(this, MainActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent pi = PendingIntent.getActivity(this, 1, open,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(Icon.createWithBitmap(renderIcon(lowest.type, lowest.level)))
@@ -647,7 +667,6 @@ public class BatteryService extends Service {
                 .setShowWhen(false)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(pi)
                 .addAction(stopAction())
                 .build();
     }
@@ -679,22 +698,19 @@ public class BatteryService extends Service {
     }
 
     private Notification buildFor(Info info) {
-        Intent open = new Intent(this, MainActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent pi = PendingIntent.getActivity(this, info.notifId, open,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(Icon.createWithBitmap(renderIcon(info.type, info.level)))
                 .setGroup("dev" + info.notifId)
                 .setContentTitle(info.name)
-                .setContentText(info.detail != null ? info.detail : info.typeLabel() + " · " + info.level + "%")
-                .setSubText(info.detail != null ? info.level + "%" : info.level + "%")
+                .setContentText(info.level + "%"
+                        + (info.detail != null ? "　" + info.detail : "")
+                        + (Estimate.shortRemain(this, info.address, info.level).isEmpty()
+                        ? "" : "　·　" + Estimate.shortRemain(this, info.address, info.level)))
+                .setSubText(Estimate.shortRemain(this, info.address, info.level))
                 .setProgress(100, Math.max(0, Math.min(100, info.level)), false)
                 .setShowWhen(false)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(pi)
                 .addAction(stopAction())
                 .build();
     }
@@ -956,7 +972,7 @@ public class BatteryService extends Service {
         }
     }
 
-    static String describe() {
+    static String describe(Context ctx) {
         if (DEVICES.isEmpty()) {
             return "暂无已连接且可读电量的设备。\n\n把手写笔从笔槽取出、鼠标键盘打开后再点刷新。";
         }
@@ -966,6 +982,15 @@ public class BatteryService extends Service {
               .append("   电量：").append(i.level).append("%\n");
             if (i.detail != null) {
                 sb.append("   分耳：").append(i.detail).append('\n');
+            }
+            String remain = Estimate.remainText(ctx, i.address, i.level);
+            String rate = Estimate.rateText(ctx, i.address, i.level);
+            if (!remain.isEmpty()) {
+                sb.append("   ").append(remain);
+                if (!rate.isEmpty()) {
+                    sb.append("　·　").append(rate);
+                }
+                sb.append('\n');
             }
             sb.append("   地址：").append(i.address).append("\n\n");
         }

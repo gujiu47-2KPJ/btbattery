@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     package="com.gujiu.btbattery"
-    android:versionCode="9"
-    android:versionName="0.6.3">
+    android:versionCode="10"
+    android:versionName="0.7.0">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
 
@@ -21,6 +21,7 @@
 
     <application
         android:label="蓝牙电量"
+        android:theme="@style/AppTheme"
         android:allowBackup="false">
 
         <activity
