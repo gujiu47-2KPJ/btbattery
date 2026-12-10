@@ -16,6 +16,7 @@ public final class AppState {
 
     private static final String PREF = "btbattery";
     private static final String KEY_STOPPED = "user_stopped";
+    private static final String KEY_LOW_WARN = "low_warn";
 
     private AppState() {
     }
@@ -26,6 +27,23 @@ public final class AppState {
                     .getBoolean(KEY_STOPPED, false);
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /** 低电量提醒阈值（默认 10%），由主界面调节，Pill 每次判定时读 */
+    static int lowWarn(Context ctx) {
+        try {
+            return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(KEY_LOW_WARN, 10);
+        } catch (Throwable t) {
+            return 10;
+        }
+    }
+
+    static void setLowWarn(Context ctx, int v) {
+        try {
+            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .edit().putInt(KEY_LOW_WARN, v).apply();
+        } catch (Throwable ignored) {
         }
     }
 

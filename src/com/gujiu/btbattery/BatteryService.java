@@ -90,6 +90,8 @@ public class BatteryService extends Service {
         int type;
         int notifId;
         String detail;
+        /** 这次读到电量的时间，用来显示「x 分钟前」 */
+        long at;
 
         String typeLabel() {
             switch (type) {
@@ -265,6 +267,17 @@ public class BatteryService extends Service {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    /** 通知栏「刷新」按钮：不用开 App 也能马上重扫一次 */
+    private Notification.Action refreshAction() {
+        Intent i = new Intent(this, BatteryService.class).setAction("refresh");
+        PendingIntent pi = PendingIntent.getService(this, 1002, i,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        android.graphics.drawable.Icon icon =
+                android.graphics.drawable.Icon.createWithResource(
+                        this, android.R.drawable.ic_popup_sync);
+        return new Notification.Action.Builder(icon, "刷新", pi).build();
+    }
+
     private Notification.Action stopAction() {
         android.graphics.drawable.Icon icon = android.graphics.drawable.Icon.createWithResource(
                 this, android.R.drawable.ic_menu_close_clear_cancel);
@@ -279,6 +292,7 @@ public class BatteryService extends Service {
                 .setContentText("正在扫描…")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .addAction(refreshAction())
                 .addAction(stopAction())
                 .build();
     }
@@ -409,6 +423,7 @@ public class BatteryService extends Service {
         info.level = lvl;
         info.type = type;
         info.detail = detail;
+        info.at = System.currentTimeMillis();
         info.notifId = 2000 + (Math.abs(addr.hashCode()) % 100000);
         DEVICES.put(addr, info);
         handler.post(new Runnable() {
@@ -673,6 +688,7 @@ public class BatteryService extends Service {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(pi)
+                .addAction(refreshAction())
                 .addAction(stopAction())
                 .build();
     }
@@ -723,6 +739,7 @@ public class BatteryService extends Service {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(pi)
+                .addAction(refreshAction())
                 .addAction(stopAction())
                 .build();
     }

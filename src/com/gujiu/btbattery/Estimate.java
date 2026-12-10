@@ -4,7 +4,9 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -99,8 +101,20 @@ final class Estimate {
         return drop * 3600_000f / span;
     }
 
-    /** "预计可用 4 小时 20 分" / "充电中"；算不出来返回空串 */
-    static String remainText(Context ctx, String addr, int level) {
+    /** 折线图用：返回 [时间戳, 电量] 的点序列，按时间正序 */
+    static synchronized List<long[]> history(Context ctx, String addr) {
+        load(ctx);
+        List<long[]> out = new ArrayList<>();
+        ArrayDeque<Sample> q = HIST.get(addr);
+        if (q != null) {
+            for (Sample s : q) {
+                out.add(new long[]{s.at, s.level});
+            }
+        }
+        return out;
+    }
+
+    /** "预计可用 4 小时 20 分" / "充电中"；算不出来返回空串 */    static String remainText(Context ctx, String addr, int level) {
         Float r = rate(ctx, addr);
         if (r == null) {
             return "";

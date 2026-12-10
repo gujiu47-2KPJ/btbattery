@@ -80,8 +80,7 @@ public final class Pill {
     private List<BatteryService.Info> data;
     private int cursor;
 
-    /** 电量掉到这个数以下就在胶囊里弹提示 */
-    private static final int LOW_WARN = 10;
+    /** 电量掉到阈值以下就在胶囊里弹提示（阈值可在主界面调，默认 10%） */
     private static final long WARN_MS = 8000;
     /** 已经弹过提示的设备，电量回升后移出，下次再掉下来还能再弹 */
     private final java.util.Set<String> warned = new java.util.HashSet<>();
@@ -184,9 +183,10 @@ public final class Pill {
             return;
         }
         java.util.Set<String> stillLow = new java.util.HashSet<>();
+        int low = AppState.lowWarn(ctx);
         BatteryService.Info hit = null;
         for (BatteryService.Info i : data) {
-            if (i.level > LOW_WARN) {
+            if (i.level > low) {
                 continue;
             }
             stillLow.add(i.address);
@@ -475,6 +475,13 @@ public final class Pill {
                             gd.onTouchEvent(e);
                         }
                         return dragged;
+                    case MotionEvent.ACTION_OUTSIDE:
+                        // 点胶囊以外的地方 = 收起卡片，和 PC 端托盘弹窗一个习惯
+                        if (expanded) {
+                            expanded = false;
+                            render();
+                        }
+                        return true;
                     default:
                         return false;
                 }
@@ -660,7 +667,9 @@ public final class Pill {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        // 点别处要能收到 ACTION_OUTSIDE，用来收起展开的卡片
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
                 android.graphics.PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         int w = ctx.getResources().getDisplayMetrics().widthPixels;

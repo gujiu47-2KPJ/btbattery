@@ -29,8 +29,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 主界面：每台设备一张卡片，电量 + 预计还能用多久。
- * 通知栏已经有全部信息，这里主要是看细节和调开关。
+ * 主界面：趋势折线图 + 每台设备一张卡片。
+ * 通知栏已经有全部信息，这里主要用来看历史和调设置。
  */
 public class MainActivity extends Activity {
 
@@ -38,10 +38,22 @@ public class MainActivity extends Activity {
     private static final int CARD = 0xFFFFFFFF;
     private static final int INK = 0xFF14161A;
     private static final int SUB = 0xFF8A8F98;
+    private static final int LINE = 0xFFE9EBEF;
+
+    /** 折线配色，按设备顺序取 */
+    private static final int[] SERIES = {
+            0xFF2E8B3D, 0xFF3A7BD5, 0xFFE0A32E, 0xFF9B59B6, 0xFFD7263D,
+    };
+    private static final int[] THRESHOLDS = {5, 10, 15, 20};
+    private static final long WINDOW = 6 * 3600_000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LinearLayout listBox;
     private TextView empty;
+    private LinearLayout trendCard;
+    private LinearLayout legend;
+    private LinearLayout thresholdRow;
+    private Chart chart;
     private final Map<String, Card> cards = new HashMap<>();
 
     private final Runnable autoRefresh = new Runnable() {
@@ -63,7 +75,7 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(28), dp(20), dp(28));
+        root.setPadding(dp(20), dp(56), dp(20), dp(28));
         root.setBackgroundColor(BG);
 
         TextView title = new TextView(this);
@@ -73,14 +85,16 @@ public class MainActivity extends Activity {
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
 
         TextView hint = new TextView(this);
-        hint.setText("电量会常驻通知栏，不用打开这个界面。");
+        hint.setText("电量常驻通知栏，不用打开这个界面。");
         hint.setTextSize(13);
         hint.setTextColor(SUB);
         hint.setPadding(0, dp(6), 0, 0);
 
+        trendCard = buildTrendCard();
+
         listBox = new LinearLayout(this);
         listBox.setOrientation(LinearLayout.VERTICAL);
-        listBox.setPadding(0, dp(18), 0, 0);
+        listBox.setPadding(0, dp(12), 0, 0);
 
         empty = new TextView(this);
         empty.setText("还没有已连接的设备\n\n耳机 / 鼠标 / 键盘连上后会自动出现在这里。");
@@ -90,9 +104,11 @@ public class MainActivity extends Activity {
         empty.setPadding(dp(4), dp(18), 0, 0);
         empty.setVisibility(View.GONE);
 
+        LinearLayout setting = buildSettingCard();
+
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(LinearLayout.HORIZONTAL);
-        btns.setPadding(0, dp(24), 0, 0);
+        btns.setPadding(0, dp(20), 0, 0);
 
         Button refresh = new Button(this);
         refresh.setText("立即刷新");
@@ -133,8 +149,10 @@ public class MainActivity extends Activity {
 
         root.addView(title);
         root.addView(hint);
+        root.addView(trendCard);
         root.addView(listBox);
         root.addView(empty);
+        root.addView(setting);
         root.addView(btns);
         scroll.addView(root);
         setContentView(scroll);
@@ -186,6 +204,124 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------------------ 趋势卡片
+
+    private LinearLayout buildTrendCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(CARD);
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), LINE);
+        card.setBackground(bg);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cp.topMargin = dp(18);
+        card.setLayoutParams(cp);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView t = new TextView(this);
+        t.setText("电量趋势");
+        t.setTextSize(14);
+        t.setTextColor(INK);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+
+        TextView span = new TextView(this);
+        span.setText("近 6 小时");
+        span.setTextSize(12);
+        span.setTextColor(SUB);
+        span.setGravity(Gravity.END);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        span.setLayoutParams(sp);
+
+        head.addView(t);
+        head.addView(span);
+        card.addView(head);
+
+        legend = new LinearLayout(this);
+        legend.setOrientation(LinearLayout.HORIZONTAL);
+        legend.setPadding(0, dp(8), 0, 0);
+        card.addView(legend);
+
+        chart = new Chart(this);
+        card.addView(chart, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
+
+        return card;
+    }
+
+    private LinearLayout buildSettingCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(CARD);
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), LINE);
+        card.setBackground(bg);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cp.topMargin = dp(16);
+        card.setLayoutParams(cp);
+
+        TextView t = new TextView(this);
+        t.setText("低电量提醒");
+        t.setTextSize(14);
+        t.setTextColor(INK);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        card.addView(t);
+
+        TextView d = new TextView(this);
+        d.setText("低于这个电量时，顶部胶囊会弹一句提示");
+        d.setTextSize(12);
+        d.setTextColor(SUB);
+        d.setPadding(0, dp(4), 0, 0);
+        card.addView(d);
+
+        thresholdRow = new LinearLayout(this);
+        thresholdRow.setOrientation(LinearLayout.HORIZONTAL);
+        thresholdRow.setPadding(0, dp(10), 0, 0);
+        for (final int v : THRESHOLDS) {
+            TextView chip = new TextView(this);
+            chip.setText(v + "%");
+            chip.setTextSize(13);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(0, dp(7), 0, dp(7));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.rightMargin = dp(6);
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    AppState.setLowWarn(MainActivity.this, v);
+                    render();
+                }
+            });
+            thresholdRow.addView(chip);
+        }
+        card.addView(thresholdRow);
+        return card;
+    }
+
+    private void renderThreshold() {
+        int cur = AppState.lowWarn(this);
+        for (int i = 0; i < thresholdRow.getChildCount(); i++) {
+            TextView chip = (TextView) thresholdRow.getChildAt(i);
+            boolean on = THRESHOLDS[i] == cur;
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(9));
+            bg.setColor(on ? 0xFF2E8B3D : 0xFFF1F2F4);
+            chip.setBackground(bg);
+            chip.setTextColor(on ? Color.WHITE : 0xFF4A4F57);
+        }
+    }
+
     // ------------------------------------------------------------ 列表
 
     private void render() {
@@ -199,12 +335,17 @@ public class MainActivity extends Activity {
 
         empty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
         listBox.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
+        trendCard.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
+
+        renderThreshold();
+        if (!list.isEmpty()) {
+            renderChart(list);
+        }
 
         Map<String, BatteryService.Info> alive = new HashMap<>();
         for (BatteryService.Info i : list) {
             alive.put(i.address, i);
         }
-        // 先摘掉已经离线的卡片
         for (String addr : new ArrayList<>(cards.keySet())) {
             if (!alive.containsKey(addr)) {
                 Card c = cards.remove(addr);
@@ -229,6 +370,44 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void renderChart(List<BatteryService.Info> list) {
+        legend.removeAllViews();
+        List<Chart.Series> series = new ArrayList<>();
+        for (int i = 0; i < list.size(); i++) {
+            BatteryService.Info info = list.get(i);
+            int color = SERIES[i % SERIES.length];
+
+            Chart.Series s = new Chart.Series();
+            s.name = info.name;
+            s.color = color;
+            s.pts = Estimate.history(this, info.address);
+            series.add(s);
+
+            LinearLayout chip = new LinearLayout(this);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+
+            View dot = new View(this);
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(color);
+            dot.setBackground(d);
+            chip.addView(dot, new LinearLayout.LayoutParams(dp(7), dp(7)));
+
+            TextView label = new TextView(this);
+            label.setText(" " + shortName(info.name) + " " + info.level + "%");
+            label.setTextSize(11);
+            label.setTextColor(SUB);
+            chip.addView(label);
+
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.rightMargin = dp(12);
+            legend.addView(chip, cp);
+        }
+        chart.setData(series, WINDOW);
+    }
+
     private Card buildCard() {
         Card c = new Card();
 
@@ -238,7 +417,7 @@ public class MainActivity extends Activity {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(CARD);
         bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), 0xFFE9EBEF);
+        bg.setStroke(dp(1), LINE);
         card.setBackground(bg);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -318,7 +497,41 @@ public class MainActivity extends Activity {
                 sb.append("　·　").append(rate);
             }
         }
+        if (info.at > 0) {
+            sb.append("　·　").append(ago(info.at)).append("更新");
+        }
         c.sub.setText(sb.toString());
+    }
+
+    private static String ago(long at) {
+        long ms = System.currentTimeMillis() - at;
+        if (ms < 60_000L) {
+            return "刚刚";
+        }
+        if (ms < 3600_000L) {
+            return (ms / 60_000L) + " 分钟前";
+        }
+        return (ms / 3600_000L) + " 小时前";
+    }
+
+    private static String shortName(String name) {
+        if (name == null) {
+            return "设备";
+        }
+        String first = name.trim();
+        int cut = first.length();
+        for (int i = 0; i < first.length(); i++) {
+            char c = first.charAt(i);
+            if (c == ' ' || c == '-' || c == '_') {
+                cut = i;
+                break;
+            }
+        }
+        String token = first.substring(0, cut);
+        if (token.isEmpty()) {
+            token = first;
+        }
+        return token.length() > 8 ? token.substring(0, 8) : token;
     }
 
     /** 电量越低越红，和通知栏 / 小球保持一致 */
