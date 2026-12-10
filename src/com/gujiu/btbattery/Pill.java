@@ -80,28 +80,32 @@ public final class Pill {
     private List<BatteryService.Info> data;
     private int cursor;
 
+    /** 电量掉到这个数以下就在胶囊里弹提示 */
+    private static final int LOW_WARN = 10;
+    private static final long WARN_MS = 8000;
+    /** 已经弹过提示的设备，电量回升后移出，下次再掉下来还能再弹 */
+    private final java.util.Set<String> warned = new java.util.HashSet<>();
+    private String warnText = "";
+    private long warnUntil;
+
+    private final Runnable warnEnd = new Runnable() {
+        @Override
+        public void run() {
+            render();
+        }
+    };
+
     private final Runnable cycle = new Runnable() {
         @Override
         public void run() {
-            long delay = CYCLE_MS;
             if (added && !expanded && !MediaWatcher.INFO.has()
                     && data != null && data.size() > 1) {
                 cursor = (cursor + 1) % data.size();
                 renderCompactBattery();
-                delay = cycleDelay();
             }
-            handler.postDelayed(this, delay);
+            handler.postDelayed(this, CYCLE_MS);
         }
     };
-
-    /** 只剩 10% 以下时多停一秒，低电量不至于一闪而过 */
-    private long cycleDelay() {
-        if (data == null || data.isEmpty()) {
-            return CYCLE_MS;
-        }
-        BatteryService.Info i = data.get(cursor % data.size());
-        return i.level <= 10 ? CYCLE_MS + 1000 : CYCLE_MS;
-    }
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -162,9 +166,49 @@ public final class Pill {
             if (data != null && cursor >= data.size()) {
                 cursor = 0;
             }
+            checkWarn();
             render();
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            android.util.Log.i("BTBAT", "pill render 失败: " + t);
         }
+    }
+
+    /**
+     * 有设备掉到 10% 以下就在胶囊里弹一句提示，8 秒后自动收回去。
+     * 只在「刚跨过阈值」时弹一次，电量回升到阈值以上才重新武装，不会一直刷屏。
+     */
+    private void checkWarn() {
+        long now = System.currentTimeMillis();
+        if (data == null || data.isEmpty()) {
+            warned.clear();
+            return;
+        }
+        java.util.Set<String> stillLow = new java.util.HashSet<>();
+        BatteryService.Info hit = null;
+        for (BatteryService.Info i : data) {
+            if (i.level > LOW_WARN) {
+                continue;
+            }
+            stillLow.add(i.address);
+            if (!warned.contains(i.address) && (hit == null || i.level < hit.level)) {
+                hit = i;
+            }
+        }
+        warned.retainAll(stillLow);
+        if (hit == null) {
+            return;
+        }
+        warned.add(hit.address);
+        warnText = "⚠ " + shortName(hit.name) + " 仅剩 " + hit.level + "%";
+        warnUntil = now + WARN_MS;
+        // 弹提示时先收起卡片，否则提示会被展开的内容挡住
+        expanded = false;
+        handler.removeCallbacks(warnEnd);
+        handler.postDelayed(warnEnd, WARN_MS + 150);
+    }
+
+    private boolean warning() {
+        return !warnText.isEmpty() && System.currentTimeMillis() < warnUntil;
     }
 
     void remove() {
@@ -372,16 +416,6 @@ public final class Pill {
         batteryList.setVisibility(View.GONE);
         expandBox.addView(batteryList);
 
-
-        root.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                Intent i = new Intent(ctx, MainActivity.class);
-                i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(i);
-                return true;
-            }
-        });
 
         final WindowManager.LayoutParams lp = params();
 
@@ -650,6 +684,12 @@ public final class Pill {
             applyBall();
             return;
         }
+        if (warning()) {
+            showWarning();
+            return;
+        }
+        setWarnBox(false);
+        root.setBackground(round(0xF2000000, 18));
         MediaWatcher.Info m = MediaWatcher.INFO;
         boolean hasMedia = m.has();
 
@@ -683,6 +723,64 @@ public final class Pill {
             } else {
                 renderBatteryList();
             }
+        }
+    }
+
+    /** 告警态：红底 + 红字，收起卡片，整条胶囊只留这一句 */
+    private void showWarning() {
+        compactRow.setVisibility(View.VISIBLE);
+        expandBox.setVisibility(View.GONE);
+        root.setBackground(round(0xF2A3241C, 18));
+        setWarnBox(true);
+        setTickerPlain(warnText, 0xFFFF8A80);
+    }
+
+    /** 告警文案不滚动，直接排开、按内容宽度撑开胶囊 */
+    private void setTickerPlain(String text, int textColor) {
+        if (ticker == null || tickerTrack == null || tickerBox == null) {
+            return;
+        }
+        if (tickerAnim != null) {
+            tickerAnim.cancel();
+            tickerAnim = null;
+        }
+        tickerTrack.setTranslationX(0f);
+        ticker.setTag(text);
+        ticker.setText(text);
+        ticker.setTextColor(textColor);
+        ticker2.setText("");
+        ticker2.setVisibility(View.GONE);
+    }
+
+    /** 告警时把文字窗和轨道都放开成自适应宽度，平时恢复固定宽度（跑马灯要靠固定宽度裁切） */
+    private void setWarnBox(boolean on) {
+        if (tickerBox == null || tickerTrack == null) {
+            return;
+        }
+        ViewGroup.LayoutParams p = tickerBox.getLayoutParams();
+        if (p != null) {
+            int want = on ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(96);
+            if (p.width != want) {
+                p.width = want;
+                tickerBox.setLayoutParams(p);
+            }
+        }
+        // 轨道平时是 800dp，不放开的话整条胶囊会被撑到屏幕那么宽
+        ViewGroup.LayoutParams tp = tickerTrack.getLayoutParams();
+        if (tp != null) {
+            int want = on ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(800);
+            if (tp.width != want) {
+                tp.width = want;
+                tickerTrack.setLayoutParams(tp);
+            }
+        }
+        if (!on) {
+            // 告警时按内容宽度居中算过位移，收回来必须归零，否则文字会被推到可视区外
+            tickerTrack.setTranslationX(0f);
+        }
+        if (!on) {
+            // 告警时按内容宽度居中算过位移，收回来必须归零，否则文字会被推到可视区外
+            tickerTrack.setTranslationX(0f);
         }
     }
 

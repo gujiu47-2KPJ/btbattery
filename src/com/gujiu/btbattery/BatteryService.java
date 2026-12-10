@@ -659,6 +659,11 @@ public class BatteryService extends Service {
             text = line.toString();
         }
 
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(this, 1, open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(Icon.createWithBitmap(renderIcon(lowest.type, lowest.level)))
                 .setContentTitle(title)
@@ -667,6 +672,7 @@ public class BatteryService extends Service {
                 .setShowWhen(false)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setContentIntent(pi)
                 .addAction(stopAction())
                 .build();
     }
@@ -698,6 +704,11 @@ public class BatteryService extends Service {
     }
 
     private Notification buildFor(Info info) {
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(this, info.notifId, open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(Icon.createWithBitmap(renderIcon(info.type, info.level)))
                 .setGroup("dev" + info.notifId)
@@ -711,6 +722,7 @@ public class BatteryService extends Service {
                 .setShowWhen(false)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setContentIntent(pi)
                 .addAction(stopAction())
                 .build();
     }
