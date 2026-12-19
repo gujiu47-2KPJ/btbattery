@@ -40,11 +40,11 @@ public class Chart extends View {
         super(ctx);
         grid.setStyle(Paint.Style.STROKE);
         grid.setStrokeWidth(dp(1));
-        grid.setColor(0xFFEFF1F4);
+        grid.setColor(isDark() ? 0xFF2A2E33 : 0xFFEFF1F4);
 
         axis.setStyle(Paint.Style.STROKE);
         axis.setStrokeWidth(dp(1));
-        axis.setColor(0xFFE3E6EA);
+        axis.setColor(isDark() ? 0xFF3A3F45 : 0xFFE3E6EA);
 
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeWidth(dp(2));
@@ -66,8 +66,17 @@ public class Chart extends View {
         invalidate();
     }
 
+    private boolean isDark() {
+        return (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
     @Override
     protected void onDraw(Canvas c) {
+        // 主题可能在运行中切（深色/浅色），每次绘制重新取网格色
+        grid.setColor(isDark() ? 0xFF2A2E33 : 0xFFEFF1F4);
+        axis.setColor(isDark() ? 0xFF3A3F45 : 0xFFE3E6EA);
         int w = getWidth();
         int h = getHeight();
         if (w <= 0 || h <= 0) {

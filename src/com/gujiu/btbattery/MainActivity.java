@@ -34,11 +34,22 @@ import java.util.Map;
  */
 public class MainActivity extends Activity {
 
-    private static final int BG = 0xFFF5F6F8;
-    private static final int CARD = 0xFFFFFFFF;
-    private static final int INK = 0xFF14161A;
-    private static final int SUB = 0xFF8A8F98;
-    private static final int LINE = 0xFFE9EBEF;
+    // 浅色 / 深色两套配色，运行时按系统 uiMode 选（values-night 的 AppTheme 只管窗口底色）
+    private boolean dark() {
+        return (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private int BG() { return dark() ? 0xFF101214 : 0xFFF5F6F8; }
+    private int CARD() { return dark() ? 0xFF1B1E22 : 0xFFFFFFFF; }
+    private int INK() { return dark() ? 0xFFE8EAED : 0xFF14161A; }
+    private int SUB() { return dark() ? 0xFF9AA0A6 : 0xFF8A8F98; }
+    private int LINE() { return dark() ? 0xFF2A2E33 : 0xFFE9EBEF; }
+    /** 卡片里进度条的轨道色 / 阈值选中态以外的底色 */
+    private int barTrack() { return dark() ? 0xFF2A2E33 : 0xFFEDEFF2; }
+    private int chipOff() { return dark() ? 0xFF2A2E33 : 0xFFF1F2F4; }
+    private int chipOffText() { return dark() ? 0xFFC4C7CC : 0xFF4A4F57; }
 
     /** 折线配色，按设备顺序取 */
     private static final int[] SERIES = {
@@ -53,6 +64,7 @@ public class MainActivity extends Activity {
     private LinearLayout trendCard;
     private LinearLayout legend;
     private LinearLayout thresholdRow;
+    private LinearLayout thresholdRowHeadset;
     private Chart chart;
     private final Map<String, Card> cards = new HashMap<>();
 
@@ -71,23 +83,23 @@ public class MainActivity extends Activity {
         AppState.setStopped(this, false);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BG);
+        scroll.setBackgroundColor(BG());
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(20), dp(56), dp(20), dp(28));
-        root.setBackgroundColor(BG);
+        root.setBackgroundColor(BG());
 
         TextView title = new TextView(this);
         title.setText("无线设备电量");
         title.setTextSize(26);
-        title.setTextColor(INK);
+        title.setTextColor(INK());
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
 
         TextView hint = new TextView(this);
         hint.setText("电量常驻通知栏，不用打开这个界面。");
         hint.setTextSize(13);
-        hint.setTextColor(SUB);
+        hint.setTextColor(SUB());
         hint.setPadding(0, dp(6), 0, 0);
 
         trendCard = buildTrendCard();
@@ -99,7 +111,7 @@ public class MainActivity extends Activity {
         empty = new TextView(this);
         empty.setText("还没有已连接的设备\n\n耳机 / 鼠标 / 键盘连上后会自动出现在这里。");
         empty.setTextSize(14);
-        empty.setTextColor(SUB);
+        empty.setTextColor(SUB());
         empty.setLineSpacing(dp(4), 1f);
         empty.setPadding(dp(4), dp(18), 0, 0);
         empty.setVisibility(View.GONE);
@@ -113,6 +125,12 @@ public class MainActivity extends Activity {
         Button refresh = new Button(this);
         refresh.setText("立即刷新");
         refresh.setAllCaps(false);
+        refresh.setTextColor(INK());
+        // 系统 Button 的底色是 Material 的深灰按钮色，深色模式下白字配灰底看不清，统一换成卡片色
+        GradientDrawable refreshBg = new GradientDrawable();
+        refreshBg.setColor(dark() ? 0xFF2A2E33 : 0xFFEDEFF2);
+        refreshBg.setCornerRadius(dp(10));
+        refresh.setBackground(refreshBg);
         refresh.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -124,6 +142,12 @@ public class MainActivity extends Activity {
         Button pill = new Button(this);
         pill.setText(Pill.canShow(this) ? "胶囊已开启" : "开启顶部胶囊");
         pill.setAllCaps(false);
+        pill.setTextColor(INK());
+        // 系统 Button 的底色是 Material 的深灰按钮色，深色模式下白字配灰底看不清，统一换成卡片色
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(dark() ? 0xFF2A2E33 : 0xFFEDEFF2);
+        pillBg.setCornerRadius(dp(10));
+        pill.setBackground(pillBg);
         pill.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -211,9 +235,9 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(10));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(CARD);
+        bg.setColor(CARD());
         bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), LINE);
+        bg.setStroke(dp(1), LINE());
         card.setBackground(bg);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -227,13 +251,13 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText("电量趋势");
         t.setTextSize(14);
-        t.setTextColor(INK);
+        t.setTextColor(INK());
         t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
 
         TextView span = new TextView(this);
         span.setText("近 6 小时");
         span.setTextSize(12);
-        span.setTextColor(SUB);
+        span.setTextColor(SUB());
         span.setGravity(Gravity.END);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -260,9 +284,9 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(CARD);
+        bg.setColor(CARD());
         bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), LINE);
+        bg.setStroke(dp(1), LINE());
         card.setBackground(bg);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -272,20 +296,37 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText("低电量提醒");
         t.setTextSize(14);
-        t.setTextColor(INK);
+        t.setTextColor(INK());
         t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         card.addView(t);
 
         TextView d = new TextView(this);
         d.setText("低于这个电量时，顶部胶囊会弹一句提示");
         d.setTextSize(12);
-        d.setTextColor(SUB);
+        d.setTextColor(SUB());
         d.setPadding(0, dp(4), 0, 0);
         card.addView(d);
 
-        thresholdRow = new LinearLayout(this);
-        thresholdRow.setOrientation(LinearLayout.HORIZONTAL);
-        thresholdRow.setPadding(0, dp(10), 0, 0);
+        thresholdRow = buildThresholdRow(false);
+        card.addView(thresholdRow);
+
+        TextView hd = new TextView(this);
+        hd.setText("耳机单独一档（不设则跟随上面）");
+        hd.setTextSize(12);
+        hd.setTextColor(SUB());
+        hd.setPadding(0, dp(10), 0, 0);
+        card.addView(hd);
+
+        thresholdRowHeadset = buildThresholdRow(true);
+        card.addView(thresholdRowHeadset);
+        return card;
+    }
+
+    /** 一排 5/10/15/20% 的阈值选项；headset=true 时写耳机档，否则写通用档 */
+    private LinearLayout buildThresholdRow(final boolean headset) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(10), 0, 0);
         for (final int v : THRESHOLDS) {
             TextView chip = new TextView(this);
             chip.setText(v + "%");
@@ -299,26 +340,36 @@ public class MainActivity extends Activity {
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    AppState.setLowWarn(MainActivity.this, v);
+                    if (headset) {
+                        AppState.setLowWarnHeadset(MainActivity.this, v);
+                    } else {
+                        AppState.setLowWarn(MainActivity.this, v);
+                    }
                     render();
                 }
             });
-            thresholdRow.addView(chip);
+            row.addView(chip);
         }
-        card.addView(thresholdRow);
-        return card;
+        return row;
     }
 
     private void renderThreshold() {
-        int cur = AppState.lowWarn(this);
-        for (int i = 0; i < thresholdRow.getChildCount(); i++) {
-            TextView chip = (TextView) thresholdRow.getChildAt(i);
+        paintThreshold(thresholdRow, AppState.lowWarn(this));
+        paintThreshold(thresholdRowHeadset, AppState.lowWarnHeadset(this));
+    }
+
+    private void paintThreshold(LinearLayout row, int cur) {
+        if (row == null) {
+            return;
+        }
+        for (int i = 0; i < row.getChildCount(); i++) {
+            TextView chip = (TextView) row.getChildAt(i);
             boolean on = THRESHOLDS[i] == cur;
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(9));
-            bg.setColor(on ? 0xFF2E8B3D : 0xFFF1F2F4);
+            bg.setColor(on ? 0xFF2E8B3D : chipOff());
             chip.setBackground(bg);
-            chip.setTextColor(on ? Color.WHITE : 0xFF4A4F57);
+            chip.setTextColor(on ? Color.WHITE : chipOffText());
         }
     }
 
@@ -397,7 +448,7 @@ public class MainActivity extends Activity {
             TextView label = new TextView(this);
             label.setText(" " + shortName(info.name) + " " + info.level + "%");
             label.setTextSize(11);
-            label.setTextColor(SUB);
+            label.setTextColor(SUB());
             chip.addView(label);
 
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
@@ -415,9 +466,9 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(CARD);
+        bg.setColor(CARD());
         bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), LINE);
+        bg.setStroke(dp(1), LINE());
         card.setBackground(bg);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -433,7 +484,7 @@ public class MainActivity extends Activity {
 
         c.name = new TextView(this);
         c.name.setTextSize(15);
-        c.name.setTextColor(INK);
+        c.name.setTextColor(INK());
         c.name.setSingleLine(true);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -459,7 +510,7 @@ public class MainActivity extends Activity {
 
         c.sub = new TextView(this);
         c.sub.setTextSize(12);
-        c.sub.setTextColor(SUB);
+        c.sub.setTextColor(SUB());
         c.sub.setLineSpacing(dp(3), 1f);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -480,7 +531,7 @@ public class MainActivity extends Activity {
         c.level.setTextColor(color);
         c.bar.setProgress(info.level);
         c.bar.setProgressTintList(ColorStateList.valueOf(color));
-        c.bar.setProgressBackgroundTintList(ColorStateList.valueOf(0xFFEDEFF2));
+        c.bar.setProgressBackgroundTintList(ColorStateList.valueOf(barTrack()));
 
         StringBuilder sb = new StringBuilder(info.typeLabel());
         if (info.detail != null) {

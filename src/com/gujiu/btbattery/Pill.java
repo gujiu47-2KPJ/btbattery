@@ -21,6 +21,7 @@ import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.util.List;
@@ -42,6 +43,13 @@ public final class Pill {
     private static final long FADE_OUT_MS = 160;
     private static final long FADE_IN_MS = 220;
     private static final long TICK_MS = 1000;
+    /** 胶囊背景不透明度（0-100），长按胶囊调，存 pill_alpha */
+    private static final String KEY_ALPHA = "pill_alpha";
+    private static final int DEFAULT_ALPHA = 95;
+    /** 收起态文字窗固定宽度（dp），跑马灯靠它裁切；告警时放开 */
+    private static final int PILL_TEXT_W = 132;
+    /** 透明度面板打开时多久自动收起 */
+    private static final long ALPHA_PANEL_MS = 6000;
 
     private final Context ctx;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -90,6 +98,18 @@ public final class Pill {
     private long warnUntil;
     /** 轮播淡出淡入过程中，别让别处的 render 把透明度抢回 1 */
     private boolean fading;
+    /** 长按胶囊弹出的透明度调节面板（顶部悬浮条） */
+    private View alphaPanel;
+    private final Runnable alphaPanelTimeout = new Runnable() {
+        @Override
+        public void run() {
+            hideAlphaPanel();
+        }
+    };
+    /** 面板里「拖动中」标志：拖动时只改界面不落盘，松手再写入，避免每次 move 都写盘 */
+    private boolean alphaTracking;
+    /** 拖动过程中的临时值（0-100），松手后弃用；-1 表示不在拖动 */
+    private int alphaLive = -1;
 
     private final Runnable warnEnd = new Runnable() {
         @Override
@@ -101,7 +121,7 @@ public final class Pill {
     private final Runnable cycle = new Runnable() {
         @Override
         public void run() {
-            if (added && !expanded && !MediaWatcher.INFO.has()
+            if (added && !expanded && !MediaWatcher.INFO.isMusic()
                     && data != null && data.size() > 1) {
                 nextDevice();
             }
@@ -132,7 +152,7 @@ public final class Pill {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            if (added && expanded && MediaWatcher.INFO.has()) {
+            if (added && expanded && MediaWatcher.INFO.isMusic()) {
                 MediaWatcher.refresh();
                 renderMediaExpanded();
             }
@@ -164,7 +184,7 @@ public final class Pill {
     private void updateOnMain(List<BatteryService.Info> devices) {
         this.data = devices;
         boolean noBattery = devices == null || devices.isEmpty();
-        if (!canShow(ctx) || (noBattery && !MediaWatcher.INFO.has())) {
+        if (!canShow(ctx) || (noBattery && !MediaWatcher.INFO.isMusic())) {
             remove();
             return;
         }
@@ -206,9 +226,10 @@ public final class Pill {
             return;
         }
         java.util.Set<String> stillLow = new java.util.HashSet<>();
-        int low = AppState.lowWarn(ctx);
         BatteryService.Info hit = null;
         for (BatteryService.Info i : data) {
+            // 耳机单独一档阈值：耳机用 lowWarnHeadset，其余用通用 lowWarn
+            int low = AppState.lowWarnFor(ctx, i.type);
             if (i.level > low) {
                 continue;
             }
@@ -235,6 +256,7 @@ public final class Pill {
     }
 
     void remove() {
+        hideAlphaPanel();
         try {
             if (added && root != null && wm != null) {
                 wm.removeView(root);
@@ -283,7 +305,7 @@ public final class Pill {
         tickerBox.setGravity(Gravity.CENTER_VERTICAL);
         tickerBox.setClipChildren(true);
         tickerBox.setClipToPadding(true);
-        LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(dp(96), dp(18));
+        LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(dp(PILL_TEXT_W), dp(18));
         tickerBox.setLayoutParams(tbp);
 
         tickerTrack = new LinearLayout(ctx);
@@ -456,6 +478,11 @@ public final class Pill {
                         render();
                         return true;
                     }
+
+                    @Override
+                    public void onLongPress(MotionEvent e) {
+                        showAlphaPanel();
+                    }
                 });
 
         root.setOnTouchListener(new View.OnTouchListener() {
@@ -499,7 +526,8 @@ public final class Pill {
                         }
                         return dragged;
                     case MotionEvent.ACTION_OUTSIDE:
-                        // 点胶囊以外的地方 = 收起卡片，和 PC 端托盘弹窗一个习惯
+                        // 点胶囊以外的地方 = 收起卡片 / 关掉透明度面板，和 PC 端托盘弹窗一个习惯
+                        hideAlphaPanel();
                         if (expanded) {
                             expanded = false;
                             render();
@@ -721,14 +749,14 @@ public final class Pill {
             return;
         }
         setWarnBox(false);
-        root.setBackground(round(0xF2000000, 18));
+        root.setBackground(round(bgFill(0), 18));
         // 轮播淡出被打断时，透明图可能停在 0，这里兜一下
         if (!fading && tickerBox != null && tickerBox.getAlpha() < 1f) {
             tickerBox.animate().cancel();
             tickerBox.setAlpha(1f);
         }
         MediaWatcher.Info m = MediaWatcher.INFO;
-        boolean hasMedia = m.has();
+        boolean hasMedia = m.isMusic();
 
         if (hasMedia) {
             artSmall.setVisibility(View.GONE);
@@ -767,6 +795,7 @@ public final class Pill {
     private void showWarning() {
         compactRow.setVisibility(View.VISIBLE);
         expandBox.setVisibility(View.GONE);
+        // 告警红底不吃用户透明度：胶囊调得再透明，低电量提示也得看得清
         root.setBackground(round(0xF2A3241C, 18));
         setWarnBox(true);
         if (tickerBox != null) {
@@ -802,7 +831,7 @@ public final class Pill {
         }
         ViewGroup.LayoutParams p = tickerBox.getLayoutParams();
         if (p != null) {
-            int want = on ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(96);
+            int want = on ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(PILL_TEXT_W);
             if (p.width != want) {
                 p.width = want;
                 tickerBox.setLayoutParams(p);
@@ -915,7 +944,7 @@ public final class Pill {
 
     private void renderMediaExpanded() {
         MediaWatcher.Info m = MediaWatcher.INFO;
-        if (!m.has()) {
+        if (!m.isMusic()) {
             return;
         }
         bigTitle.setText(m.title);
@@ -1047,6 +1076,176 @@ public final class Pill {
         d.setCornerRadius(dp(radiusDp));
         d.setStroke(dp(1), 0x1FFFFFFF);
         return d;
+    }
+
+    // ------------------------------------------------------------ 透明度
+
+    /** 0-100，越接近 0 越透明 */
+    private int alphaPref() {
+        try {
+            return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(KEY_ALPHA, DEFAULT_ALPHA);
+        } catch (Throwable t) {
+            return DEFAULT_ALPHA;
+        }
+    }
+
+    /**
+     * 按用户设置的透明度给胶囊底色换 alpha。isWarn=false 是普通胶囊（黑底），true 是告警红底。
+     * 背景色自己带 alpha（普通 0xFF000000 / 告警 0xFFA3241C），这里只覆盖高位。
+     * 下限锁到 30：滑块能拖到 0，但 0 会让文字彻底失去衬底，看不清。
+     */
+    private int bgFill(int isWarn) {
+        int a = alphaTracking && alphaLive >= 0 ? alphaLive : alphaPref();
+        if (a < 0) {
+            a = 0;
+        }
+        if (a > 100) {
+            a = 100;
+        }
+        int alpha = a * 255 / 100;
+        if (alpha < 77) {
+            alpha = 77;
+        }
+        int base = isWarn != 0 ? 0xFFA3241C : 0xFF000000;
+        return (alpha << 24) | (base & 0x00FFFFFF);
+    }
+
+    private void saveAlpha(int v) {
+        try {
+            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .edit().putInt(KEY_ALPHA, Math.max(0, Math.min(100, v))).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void applyPillBg() {
+        if (root == null) {
+            return;
+        }
+        try {
+            root.setBackground(round(bgFill(0), 18));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 长按胶囊：在胶囊下方弹出一根小面板，拖滑块实时调胶囊背景透明度。
+     * 再长按一次 / 点胶囊外 / 6 秒无操作 自动收起。
+     */
+    private void showAlphaPanel() {
+        if (alphaPanel != null) {
+            hideAlphaPanel();
+            return;
+        }
+        try {
+            LinearLayout panel = new LinearLayout(ctx);
+            panel.setOrientation(LinearLayout.HORIZONTAL);
+            panel.setGravity(Gravity.CENTER_VERTICAL);
+            panel.setPadding(dp(12), dp(6), dp(12), dp(6));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xE6202124);
+            bg.setCornerRadius(dp(14));
+            bg.setStroke(dp(1), 0x33FFFFFF);
+            panel.setBackground(bg);
+            panel.setOnTouchListener(new View.OnTouchListener() {
+                @Override
+                public boolean onTouch(View v, MotionEvent e) {
+                    if (e.getActionMasked() == MotionEvent.ACTION_OUTSIDE) {
+                        hideAlphaPanel();
+                        return true;
+                    }
+                    return false;
+                }
+            });
+
+            TextView label = new TextView(ctx);
+            label.setText("透明度");
+            label.setTextSize(12f);
+            label.setTextColor(Color.WHITE);
+            panel.addView(label);
+
+            SeekBar bar = new SeekBar(ctx);
+            bar.setMax(100);
+            bar.setProgress(alphaPref());
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(160),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            bp.leftMargin = dp(8);
+            bar.setLayoutParams(bp);
+            bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (!fromUser) {
+                        return;
+                    }
+                    armAlphaPanelTimeout();
+                    int v = Math.max(0, Math.min(100, progress));
+                    if (alphaTracking) {
+                        // 拖动中：只更新界面，不写盘、不反复新建 Drawable 之外的多余对象
+                        alphaLive = v;
+                        applyPillBg();
+                    } else {
+                        // 点击轨道（非拖动）直接落盘
+                        saveAlpha(v);
+                        applyPillBg();
+                    }
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                    alphaTracking = true;
+                    alphaLive = seekBar.getProgress();
+                    armAlphaPanelTimeout();
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                    alphaTracking = false;
+                    alphaLive = -1;
+                    saveAlpha(seekBar.getProgress());
+                    armAlphaPanelTimeout();
+                }
+            });
+            panel.addView(bar);
+
+            alphaPanel = panel;
+
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                    android.graphics.PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            lp.y = statusBarHeight() + dp(40);
+            wm.addView(panel, lp);
+            armAlphaPanelTimeout();
+        } catch (Throwable t) {
+            alphaPanel = null;
+        }
+    }
+
+    private void armAlphaPanelTimeout() {
+        handler.removeCallbacks(alphaPanelTimeout);
+        if (alphaTracking) {
+            return;
+        }
+        handler.postDelayed(alphaPanelTimeout, ALPHA_PANEL_MS);
+    }
+
+    private void hideAlphaPanel() {
+        handler.removeCallbacks(alphaPanelTimeout);
+        View p = alphaPanel;
+        alphaPanel = null;
+        alphaTracking = false;
+        alphaLive = -1;
+        if (p != null && wm != null) {
+            try {
+                wm.removeView(p);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private int statusBarHeight() {

@@ -48,6 +48,57 @@ public class MediaWatcher extends NotificationListenerService {
         public boolean has() {
             return title != null && !title.isEmpty();
         }
+
+        /**
+         * 是否是白名单音乐 App 的会话。
+         * 白色单里的 App 才显示音乐胶囊；不认识的会话（短视频、语音、浏览器网页等）仍按 isMusic() 返回 false，
+         * 由 Pill 决定只把它们当普通设备电量显示。
+         */
+        public boolean isMusic() {
+            if (!has()) {
+                return false;
+            }
+            return isMusicPkg(pkg);
+        }
+    }
+
+    /**
+     * 只认这些音乐 App 的媒体会话。短视频 / 直播 / 语音类应用的 MediaSession 很多，
+     * 全都当成音乐胶囊会干扰电量显示，所以这里收窄成白名单。
+     * 网易云、QQ 音乐、酷狗、酷我、YouTube Music、Spotify、Apple Music、喜马拉雅等常见音乐 App 都在内。
+     */
+    public static final String[] MUSIC_PKGS = {
+            "com.netease.cloudmusic",
+            "com.tencent.qqmusic",
+            "com.kugou.android",
+            "com.kugou.android.lite",
+            "cn.kuwo.player",
+            "com.google.android.youtube.music",
+            "com.spotify.music",
+            "com.apple.android.music",
+            "com.ximalaya.ting.android",
+            "com.luna.music",
+            "com.soda.music",
+            "com.qianlan.music",
+            "com.soda.music.lite",
+    };
+
+    public static boolean isMusicPkg(String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        String p = pkg.toLowerCase(java.util.Locale.ROOT);
+        for (String m : MUSIC_PKGS) {
+            if (p.equals(m)) {
+                return true;
+            }
+        }
+        // 同一首歌可能从 QQ 音乐极速版 / 概念版、酷狗概念版等分叉出来，包名前缀命中也算
+        return p.startsWith("com.netease.cloudmusic")
+                || p.startsWith("com.tencent.qqmusic")
+                || p.startsWith("com.kugou.")
+                || p.startsWith("cn.kuwo.")
+                || p.startsWith("com.spotify.music");
     }
 
     private final MediaSessionManager.OnActiveSessionsChangedListener sessionsListener =
@@ -172,6 +223,7 @@ public class MediaWatcher extends NotificationListenerService {
         INFO.playing = false;
         INFO.position = 0;
         INFO.duration = 0;
+        INFO.pkg = "";
         notifyChange();
     }
 
