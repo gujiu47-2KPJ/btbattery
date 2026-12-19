@@ -254,6 +254,11 @@ public class MediaWatcher extends NotificationListenerService {
         }
     }
 
+    /** 界面调完胶囊外观（字号 / 字体 / 透明度）后调用：让现有胶囊马上按新设置重画；没胶囊在显示就是空操作 */
+    static void requestRepaint() {
+        notifyChange();
+    }
+
     /** 供 Pill 调用的控制入口 */
     static void send(int action) {
         MediaController c = instance();

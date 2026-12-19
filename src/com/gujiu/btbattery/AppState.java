@@ -18,6 +18,19 @@ public final class AppState {
     private static final String KEY_STOPPED = "user_stopped";
     private static final String KEY_LOW_WARN = "low_warn";
     private static final String KEY_LOW_WARN_HEADSET = "low_warn_headset";
+    private static final String KEY_PILL_ALPHA = "pill_alpha";
+    private static final String KEY_PILL_FONT = "pill_font";
+    private static final String KEY_PILL_FONT_PATH = "pill_font_path";
+    private static final String KEY_PILL_FONT_NAME = "pill_font_name";
+    private static final String KEY_PILL_SIZE = "pill_size";
+
+    /** 胶囊背景不透明度（0-100），默认 95 */
+    static final int DEF_ALPHA = 95;
+    /** 胶囊字号范围（sp）与默认值 */
+    static final float MIN_SIZE = 8f;
+    static final float MAX_SIZE = 20f;
+    static final float DEF_SIZE = 11f;
+    static final String DEF_FONT = "sans";
 
     private AppState() {
     }
@@ -73,6 +86,110 @@ public final class AppState {
     /** 按设备类型取阈值：耳机用耳机档，其余用通用档 */
     static int lowWarnFor(Context ctx, int type) {
         return type == BatteryService.TYPE_HEADSET ? lowWarnHeadset(ctx) : lowWarn(ctx);
+    }
+
+    /** 胶囊背景不透明度 0-100（主界面或长按胶囊调），Pill 每次画背景时读 */
+    static int pillAlpha(Context ctx) {
+        try {
+            return clamp(ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .getInt(KEY_PILL_ALPHA, DEF_ALPHA), 0, 100);
+        } catch (Throwable t) {
+            return DEF_ALPHA;
+        }
+    }
+
+    static void setPillAlpha(Context ctx, int v) {
+        try {
+            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .edit().putInt(KEY_PILL_ALPHA, clamp(v, 0, 100)).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 胶囊字体样式 key：sans / bold / round / serif / mono / italic / custom */
+    static String pillFont(Context ctx) {
+        try {
+            String f = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .getString(KEY_PILL_FONT, DEF_FONT);
+            if (f != null && Pill.isKnownFont(f)) {
+                return f;
+            }
+        } catch (Throwable ignored) {
+        }
+        return DEF_FONT;
+    }
+
+    /** 自定义字体：复制到应用私有目录后的绝对路径；为空表示没设 */
+    static String pillFontPath(Context ctx) {
+        try {
+            String p = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .getString(KEY_PILL_FONT_PATH, "");
+            return p == null ? "" : p;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    static String pillFontName(Context ctx) {
+        try {
+            String n = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .getString(KEY_PILL_FONT_NAME, "");
+            return n == null ? "" : n;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 保存自定义字体（路径已在私有目录），并切到 custom */
+    static void setCustomPillFont(Context ctx, String path, String name) {
+        try {
+            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                    .putString(KEY_PILL_FONT_PATH, path == null ? "" : path)
+                    .putString(KEY_PILL_FONT_NAME, name == null ? "" : name)
+                    .putString(KEY_PILL_FONT, "custom")
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static void setPillFont(Context ctx, String key) {
+        if (key == null || !Pill.isKnownFont(key)) {
+            key = DEF_FONT;
+        }
+        try {
+            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_PILL_FONT, key).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 胶囊收起态字号（sp），8–20，默认 11 */
+    static float pillSize(Context ctx) {
+        try {
+            float v = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .getFloat(KEY_PILL_SIZE, DEF_SIZE);
+            if (Float.isNaN(v)) {
+                return DEF_SIZE;
+            }
+            return Math.max(MIN_SIZE, Math.min(MAX_SIZE, v));
+        } catch (Throwable t) {
+            return DEF_SIZE;
+        }
+    }
+
+    static void setPillSize(Context ctx, float v) {
+        v = Math.max(MIN_SIZE, Math.min(MAX_SIZE, v));
+        // 存成 0.5 的整数倍更容易对齐，滑块本来就是半档一调
+        v = Math.round(v * 2f) / 2f;
+        try {
+            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .edit().putFloat(KEY_PILL_SIZE, v).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
     }
 
     /** stopped=true：禁用会被系统自动拉起的组件；false：恢复 */

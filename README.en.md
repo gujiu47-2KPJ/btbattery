@@ -123,6 +123,20 @@ The first launch asks for notification and Bluetooth permissions, then starts sc
 
 **Boot auto-start is verified** (Lenovo ZUXOS / Android 16): after a reboot the service comes up by itself and the battery shows up in the shade, with no UI. `BootReceiver` only starts the service, and `MainActivity` sets `excludeFromRecents`, so it never appears in the recents list.
 
+### Capsule text (pill) — 0.8.3
+
+The floating pill at the top of the screen (see the Chinese README for details) can be restyled from the
+"胶囊文字" card:
+
+- **Font**: default / bold / round / serif / mono / italic / **custom** — pick a `.ttf / .otf / .ttc` file;
+  it is copied into the app's private storage and restored after restarts (missing glyphs fall back per character).
+- **Size = horizontal stretch only** (`scaleX = size / 11sp`): the glyph height and pill height stay unchanged,
+  so the rounded capsule never grows taller.
+- **Pill width follows the text**: while it fits (window ≤ 56% of screen width) the pill widens to fit and centers.
+- **Over the cap it scrolls**: once the text is wider than the cap the window stops growing and the remainder
+  marquee-scrolls in a loop.
+- The long-press panel now has two rows (opacity + size), kept in sync with the card.
+
 ### Diagnostics
 
 ```bash

@@ -1,10 +1,15 @@
 package com.gujiu.btbattery;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.text.TextPaint;
+import android.text.style.MetricAffectingSpan;
 import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -43,13 +48,157 @@ public final class Pill {
     private static final long FADE_OUT_MS = 160;
     private static final long FADE_IN_MS = 220;
     private static final long TICK_MS = 1000;
-    /** 胶囊背景不透明度（0-100），长按胶囊调，存 pill_alpha */
-    private static final String KEY_ALPHA = "pill_alpha";
-    private static final int DEFAULT_ALPHA = 95;
-    /** 收起态文字窗固定宽度（dp），跑马灯靠它裁切；告警时放开 */
-    private static final int PILL_TEXT_W = 132;
     /** 透明度面板打开时多久自动收起 */
     private static final long ALPHA_PANEL_MS = 6000;
+
+    // ---- 字体 / 字号（主界面「胶囊文字」卡片调，存 AppState.pill_font / pill_size）----
+    /**
+     * 胶囊文字窗的最大宽度（视口宽度的比例）：字号小、文字放得下时胶囊按内容自适应；
+     * 文字比这个上限还宽，就把窗口封顶，多余的挪进跑马灯滚动。
+     */
+    private static final float MAX_WIN_FRACTION = 0.56f;
+    static float maxWinFraction() { return MAX_WIN_FRACTION; }
+    /** 跑马灯两份文字之间的间距（dp） */
+    private static final int GAP_DP = 28;
+    /** 字距给合成字体的固定宽度余量，量出来比实际略窄，防止差 1px 被误判成放不下 */
+    private static final int WIN_PAD_DP = 2;
+    /**
+     * 字体样式。顺序和主界面芯片一一对应。
+     * sans / bold / serif / mono 直接用系统自带的 Typeface；
+     * round / italic 用「系统字体 + 样式」，圆润体没有的话退回默认字体再伪粗一点，不至于变回普通字。
+     */
+    static final String[] FONT_KEYS = {"sans", "bold", "round", "serif", "mono", "italic", "custom"};
+    static final String[] FONT_LABELS = {"默认", "粗体", "圆润", "衬线", "等宽", "斜体", "自定义"};
+    /** 自定义字体缓存：路径 -> Typeface（路径不存在或文件坏了就返回 null） */
+    private static String customFontPath = "";
+    private static Typeface customFontTf;
+
+    static boolean isKnownFont(String key) {
+        if (key == null) {
+            return false;
+        }
+        for (String k : FONT_KEYS) {
+            if (k.equals(key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * key -> Typeface。round 优先找系统里的圆体字族（靠字形名能匹配到就匹配到），
+     * 找不到就退回系统字体（不报错）；italic 在默认字体上作斜。
+     */
+    /** 自定义字体：从私有目录加载。文件不在了（用户清数据/删文件）返回 null，调用方退回默认字体 */
+    static Typeface loadCustomFont(Context ctx) {
+        try {
+            String path = AppState.pillFontPath(ctx);
+            if (path.isEmpty()) {
+                return null;
+            }
+            if (path.equals(customFontPath) && customFontTf != null) {
+                return customFontTf;
+            }
+            java.io.File f = new java.io.File(path);
+            if (!f.exists() || f.length() <= 0) {
+                return null;
+            }
+            Typeface tf = Typeface.createFromFile(f);
+            if (tf == null) {
+                return null;
+            }
+            customFontPath = path;
+            customFontTf = tf;
+            return tf;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 带 Context 的字体解析：custom 从私有目录加载，失败退回默认 */
+    static Typeface typefaceFor(Context ctx, String key) {
+        if ("custom".equals(key)) {
+            Typeface c = ctx == null ? customFontTf : loadCustomFont(ctx);
+            if (c != null) {
+                return c;
+            }
+            return Typeface.DEFAULT;
+        }
+        return typeface(key);
+    }
+
+    /** 校验导入的字体文件能不能被系统解析（返回 null 表示不是合法字体） */
+    static Typeface probeFontFile(java.io.File f) {
+        try {
+            return Typeface.createFromFile(f);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static Typeface typeface(String key) {
+        try {
+            if ("bold".equals(key)) {
+                return Typeface.DEFAULT_BOLD;
+            }
+            if ("serif".equals(key)) {
+                return Typeface.create("serif", Typeface.NORMAL);
+            }
+            if ("mono".equals(key)) {
+                return Typeface.create("monospace", Typeface.NORMAL);
+            }
+            if ("round".equals(key)) {
+                Typeface r = Typeface.create("sans-serif-soft-round", Typeface.NORMAL);
+                if (r != null && r != Typeface.DEFAULT) {
+                    return r;
+                }
+                for (String fam : new String[]{"sans-serif-rounded", "sans-serif-medium"}) {
+                    try {
+                        Typeface t = Typeface.create(fam, Typeface.NORMAL);
+                        if (t != null) {
+                            return t;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                return Typeface.create("sans-serif-soft", Typeface.NORMAL);
+            }
+            if ("italic".equals(key)) {
+                return Typeface.create(Typeface.DEFAULT, Typeface.ITALIC);
+            }
+        } catch (Throwable ignored) {
+        }
+        return Typeface.DEFAULT;
+    }
+
+    /**
+     * 用字体的真实度量去量文字宽度：TextView 里先设好字体再量，比 Paint.setTypeface 可靠，
+     * 合成斜体 / 圆体也能量对。量完复原。文字先用当前 tv 的字符；调用方记得在测量前把字体设上。
+     */
+    static float measure(TextView tv, String fontKey) {
+        return measure(tv, typeface(fontKey));
+    }
+
+    /** 用指定 Typeface 量字宽（自定义字体时调用方先解析好） */
+    static float measure(TextView tv, Typeface tf) {
+        Typeface keep = tv.getTypeface();
+        tv.setTypeface(tf);
+        CharSequence cs = tv.getText();
+        float w = tv.getPaint().measureText(cs == null ? "" : cs.toString());
+        tv.setTypeface(keep);
+        return w;
+    }
+
+    /** 按「字宽 × 横向拉伸 + 余量 vs 上限（视口宽 * MAX_WIN_FRACTION）」判断这行字在当前字号下会不会滚动 */
+    static boolean willScroll(Context ctx, TextView tv, String fontKey) {
+        float maxWin = ctx.getResources().getDisplayMetrics().widthPixels * MAX_WIN_FRACTION;
+        float pad = WIN_PAD_DP * ctx.getResources().getDisplayMetrics().density;
+        float xScale = Math.max(0.5f, AppState.pillSize(ctx) / AppState.DEF_SIZE);
+        return measure(tv, typefaceFor(ctx, fontKey)) * xScale + pad > maxWin;
+    }
+
+    /** 收起态里除字号外、按字体比例缩放的附属文字（展开卡片、控制键、电量小标签） */
+    private static final float EXPAND_TITLE_SCALE = 12f / 11f;
 
     private final Context ctx;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -100,6 +249,16 @@ public final class Pill {
     private boolean fading;
     /** 长按胶囊弹出的透明度调节面板（顶部悬浮条） */
     private View alphaPanel;
+    /** 主界面调完字号/字体/透明度后发广播，胶囊立即按新设置重画（服务和界面在不同进程生命周期里） */
+    private BroadcastReceiver configReceiver;
+    /** 当前已套用到收起态的字体样式 key 和字号（sp），用于判断要不要重套 */
+    private String appliedFontKey = "";
+    private float appliedFontSize = -1f;
+    /** 当前横向拉伸系数 = 字号 / 默认字号（只拉左右，不改上下字高） */
+    private float appliedXScale = 1f;
+    /** 透明度、字号拖动中的实时预览值（都不写盘，松手才落盘） */
+    private boolean sizeTracking;
+    private float sizeLive = -1f;
     private final Runnable alphaPanelTimeout = new Runnable() {
         @Override
         public void run() {
@@ -191,6 +350,7 @@ public final class Pill {
         try {
             if (!added) {
                 build();
+                registerConfigReceiver();
                 handler.postDelayed(cycle, CYCLE_MS);
                 handler.postDelayed(tick, TICK_MS);
                 MediaWatcher.onChange = new Runnable() {
@@ -255,8 +415,63 @@ public final class Pill {
         return !warnText.isEmpty() && System.currentTimeMillis() < warnUntil;
     }
 
+    /**
+     * 主界面「胶囊文字」卡片改了字号 / 字体 / 透明度后发这条广播，胶囊立刻按新设置重画，不用等下一轮扫描。
+     */
+    static final String ACTION_CONFIG = "com.gujiu.btbattery.PILL_CONFIG";
+
+    private void registerConfigReceiver() {
+        if (configReceiver != null) {
+            return;
+        }
+        configReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                repaintSoon();
+            }
+        };
+        try {
+            IntentFilter f = new IntentFilter(ACTION_CONFIG);
+            if (Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(configReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                ctx.registerReceiver(configReceiver, f);
+            }
+        } catch (Throwable t) {
+            configReceiver = null;
+        }
+    }
+
+    /** 主界面改了设置：攒一小会儿再重画（拖动滑块会连续来很多次），省得每一下都重排跑马灯 */
+    private final Runnable pendingRepaint = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                render();
+            } catch (Throwable ignored) {
+            }
+        }
+    };
+
+    void repaintSoon() {
+        handler.removeCallbacks(pendingRepaint);
+        handler.postDelayed(pendingRepaint, 120);
+    }
+
+    private void unregisterConfigReceiver() {
+        if (configReceiver == null) {
+            return;
+        }
+        try {
+            ctx.unregisterReceiver(configReceiver);
+        } catch (Throwable ignored) {
+        }
+        configReceiver = null;
+    }
+
     void remove() {
         hideAlphaPanel();
+        unregisterConfigReceiver();
         try {
             if (added && root != null && wm != null) {
                 wm.removeView(root);
@@ -299,13 +514,13 @@ public final class Pill {
         roundClip(artSmall, dp(5));
         // 封面已去掉（用户要求简化）
 
-        // 固定宽度的文字窗，里面放一条会缓慢左移的文字
+        // 文字窗：宽度按「字号 → 字宽 → 最大允许宽」算，见 applyTextStyle；里面放一条会缓慢左移的文字
         tickerBox = new LinearLayout(ctx);
         tickerBox.setOrientation(LinearLayout.HORIZONTAL);
         tickerBox.setGravity(Gravity.CENTER_VERTICAL);
         tickerBox.setClipChildren(true);
         tickerBox.setClipToPadding(true);
-        LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(dp(PILL_TEXT_W), dp(18));
+        LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(dp(132), dp(18));
         tickerBox.setLayoutParams(tbp);
 
         tickerTrack = new LinearLayout(ctx);
@@ -314,10 +529,10 @@ public final class Pill {
         // 宽度必须给足：父容器只有 96dp，若用 WRAP_CONTENT 会被量成 96dp，
         // 第二份文字直接量不出来，滚动时就出现大片空白
         tickerTrack.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(800), ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         ticker = new TextView(ctx);
-        ticker.setTextSize(11f);
+        ticker.setTextSize(AppState.DEF_SIZE);
         ticker.setTextColor(Color.WHITE);
         ticker.setSingleLine(true);
         ticker.setEllipsize(null);
@@ -326,15 +541,16 @@ public final class Pill {
 
         // 第二份文字：第一份滑出后紧接着从右边接上，避免出现空白胶囊
         ticker2 = new TextView(ctx);
-        ticker2.setTextSize(11f);
+        ticker2.setTextSize(AppState.DEF_SIZE);
         ticker2.setTextColor(Color.WHITE);
         ticker2.setSingleLine(true);
         ticker2.setEllipsize(null);
         ticker2.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams t2p = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        t2p.leftMargin = dp(28);
-        ticker2.setLayoutParams(t2p);
+        // 间距放在 ticker2 自己的左内边距里：scaleX 绕 View 中心缩放，左内边距也会被拉宽，
+        // startTicker 里会把这段间距按 scaleX 扣掉，两份文字之间始终是固定的 28dp。
+        ticker2.setPadding(dp(28), 0, 0, 0);
+        ticker2.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         tickerTrack.addView(ticker2);
 
         tickerBox.addView(tickerTrack);
@@ -371,7 +587,7 @@ public final class Pill {
         col.setLayoutParams(cp);
 
         bigTitle = new TextView(ctx);
-        bigTitle.setTextSize(12f);
+        bigTitle.setTextSize(AppState.DEF_SIZE * EXPAND_TITLE_SCALE);
         bigTitle.setTextColor(Color.WHITE);
         bigTitle.setSingleLine(true);
         bigTitle.setEllipsize(TextUtils.TruncateAt.MARQUEE);
@@ -380,7 +596,7 @@ public final class Pill {
         col.addView(bigTitle);
 
         bigArtist = new TextView(ctx);
-        bigArtist.setTextSize(10f);
+        bigArtist.setTextSize(AppState.DEF_SIZE * 10f / 11f);
         bigArtist.setTextColor(0xFF9AA0A6);
         bigArtist.setSingleLine(true);
         bigArtist.setEllipsize(TextUtils.TruncateAt.END);
@@ -520,7 +736,7 @@ public final class Pill {
                     case MotionEvent.ACTION_UP:
                         if (dragged) {
                             SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
-                            sp.edit().putInt("x2", lp.x).putInt("y2", lp.y).apply();
+                            sp.edit().putInt("x2", lp.x).putInt("y2", lp.y + statusBarHeight()).apply();
                         } else {
                             gd.onTouchEvent(e);
                         }
@@ -546,7 +762,7 @@ public final class Pill {
     private TextView ctrlBtn(String text) {
         TextView t = new TextView(ctx);
         t.setText(text);
-        t.setTextSize(12f);
+        t.setTextSize(AppState.DEF_SIZE * EXPAND_TITLE_SCALE);
         t.setTextColor(Color.WHITE);
         t.setPadding(dp(10), dp(4), dp(10), dp(4));
         return t;
@@ -713,6 +929,9 @@ public final class Pill {
 
     private WindowManager.LayoutParams params() {
         SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        // y 要的是「胶囊顶边离屏幕上沿的距离」，但本机框架给 CENTER_HORIZONTAL 窗口的 y
+        // 是从状态栏下沿算起的（会多出状态栏高度），所以存/读时扣掉状态栏高度，否则胶囊会掉到状态栏下面
+        int sb = statusBarHeight();
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -725,11 +944,12 @@ public final class Pill {
         lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         int w = ctx.getResources().getDisplayMetrics().widthPixels;
         lp.x = sp.getInt("x2", 0);
-        lp.y = sp.getInt("y2", statusBarHeight() - dp(2));
+        // 存的是「屏幕上的 y」：没存过就贴着状态栏下沿；框架 y = 存的 y - 状态栏高
+        lp.y = sp.getInt("y2", sb) - sb;
         // 只允许在顶部一条带内，超出就回到默认位置（防止历史脏坐标把胶囊丢到屏幕外）
-        if (Math.abs(lp.x) > dp(400) || lp.y < 0 || lp.y > dp(140)) {
+        if (Math.abs(lp.x) > dp(400) || lp.y < -dp(60) || lp.y > dp(140)) {
             lp.x = 0;
-            lp.y = statusBarHeight() - dp(2);
+            lp.y = 0;
         }
         return lp;
     }
@@ -757,12 +977,16 @@ public final class Pill {
         }
         MediaWatcher.Info m = MediaWatcher.INFO;
         boolean hasMedia = m.isMusic();
+        // 设置变了（字号/字体）但文案没变时，setTicker 不会重算窗宽，这里先套一遍
+        if (!appliedMatches()) {
+            applyTextStyle();
+        }
 
         if (hasMedia) {
             artSmall.setVisibility(View.GONE);
             String batt = lowBatteryText();
-            // 只有真正在播放才滚动；暂停/未播放时静止显示
-            boolean scroll = m.playing;
+            // 胶囊文字永远允许滚动：字号/文字超过上限就滚（暂停时也滚，否则大字号暂停时文字会被裁掉）
+            boolean scroll = true;
             if (batt.isEmpty()) {
                 setTicker(m.title, Color.WHITE, scroll);
             } else {
@@ -822,38 +1046,161 @@ public final class Pill {
         ticker.setTextColor(textColor);
         ticker2.setText("");
         ticker2.setVisibility(View.GONE);
+        // 告警时窗宽和轨道宽度都会放开，窗口尺寸变了要重新排一次
+        relayoutTicker();
     }
 
-    /** 告警时把文字窗和轨道都放开成自适应宽度，平时恢复固定宽度（跑马灯要靠固定宽度裁切） */
+    /** 文字窗 / 轨道尺寸改了之后请求重新测量，否则固定住的宽度不会立刻生效 */
+    private void relayoutTicker() {
+        if (tickerBox == null) {
+            return;
+        }
+        try {
+            tickerBox.requestLayout();
+            if (tickerTrack != null) {
+                tickerTrack.requestLayout();
+            }
+            if (root != null) {
+                root.requestLayout();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 告警时把文字窗和轨道都放开成自适应宽度（按内容撑开胶囊）；
+     * 平时由 applyTextStyle 设成「按当前文字算出来的窗宽」，这里只是关掉告警自适应、恢复成那一款。
+     */
     private void setWarnBox(boolean on) {
         if (tickerBox == null || tickerTrack == null) {
             return;
         }
-        ViewGroup.LayoutParams p = tickerBox.getLayoutParams();
-        if (p != null) {
-            int want = on ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(PILL_TEXT_W);
-            if (p.width != want) {
-                p.width = want;
+        if (on) {
+            ViewGroup.LayoutParams p = tickerBox.getLayoutParams();
+            if (p != null && p.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                p.width = ViewGroup.LayoutParams.WRAP_CONTENT;
                 tickerBox.setLayoutParams(p);
             }
-        }
-        // 轨道平时是 800dp，不放开的话整条胶囊会被撑到屏幕那么宽
-        ViewGroup.LayoutParams tp = tickerTrack.getLayoutParams();
-        if (tp != null) {
-            int want = on ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(800);
-            if (tp.width != want) {
-                tp.width = want;
+            ViewGroup.LayoutParams tp = tickerTrack.getLayoutParams();
+            if (tp != null && tp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                tp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
                 tickerTrack.setLayoutParams(tp);
             }
-        }
-        if (!on) {
-            // 告警时按内容宽度居中算过位移，收回来必须归零，否则文字会被推到可视区外
+            relayoutTicker();
+        } else {
+            // 收回来必须归零，否则告警时按内容宽度居中算过的位移会把文字推到可视区外
             tickerTrack.setTranslationX(0f);
+            applyTextStyle();
         }
-        if (!on) {
-            // 告警时按内容宽度居中算过位移，收回来必须归零，否则文字会被推到可视区外
-            tickerTrack.setTranslationX(0f);
+    }
+
+    /**
+     * 把字体 / 字号套到收起态（及展开态）文字上，并按当前收起态文字重新算文字窗宽度。
+     *
+     * 「字号」= 横向拉伸（scaleX = 字号 / 默认字号）：字高、行高、胶囊上下留白一律不变，只把文字左右拉宽/压窄，
+     * 不会把胶囊撑高、破坏圆角胶囊的美观。
+     * 「胶囊随字号变化」的做法：
+     *  1. 字号变大 → 文字变宽 → 文字窗按「当前文字实际宽度（字宽 × 拉伸系数）+ 余量」加宽，
+     *     上限 = 视口宽 * MAX_WIN_FRACTION；
+     *  2. 文字放得下（≤ 上限）时，胶囊按文字内容自适应，静止居中；
+     *  3. 文字比上限还宽时，窗口封顶，跑马灯滚动显示（startTicker 里 textW > boxW 才滚）。
+     */
+    private void applyTextStyle() {
+        if (ticker == null || tickerBox == null || tickerTrack == null) {
+            return;
         }
+        String fontKey = AppState.pillFont(ctx);
+        float size = sizeTracking && sizeLive > 0 ? sizeLive : AppState.pillSize(ctx);
+        appliedFontKey = fontKey;
+        appliedFontSize = size;
+        float xScale = Math.max(0.5f, size / AppState.DEF_SIZE);
+        appliedXScale = xScale;
+        Typeface tf = typefaceFor(ctx, fontKey);
+
+        // 收起态：字号固定为默认字高，只改字体 + 横向 scaleX
+        ticker.setTextSize(AppState.DEF_SIZE);
+        ticker2.setTextSize(AppState.DEF_SIZE);
+        ticker.setTypeface(tf);
+        ticker2.setTypeface(tf);
+        ticker.setScaleX(xScale);
+        ticker2.setScaleX(xScale);
+        ticker.setScaleY(1f);
+        ticker2.setScaleY(1f);
+        // 行高固定为默认字高对应的行高，不随字号变化（上下高度保持原来的大小）
+        float lineH = Math.max(dp(18), AppState.DEF_SIZE * 1.45f * ctx.getResources().getDisplayMetrics().scaledDensity);
+        // 自定义/衬线等字体可能有更高的上升/下降部（或回退字形），行高不够就会被裁掉上下；只放大窗口高度，不改文字大小
+        CharSequence curText0 = ticker.getText();
+        if (curText0 != null && curText0.length() > 0) {
+            android.graphics.Paint.FontMetrics fm = ticker.getPaint().getFontMetrics();
+            float fmH = fm.descent - fm.ascent + dp(2);
+            if (fmH > lineH) {
+                lineH = Math.min(fmH, lineH * 1.6f);
+            }
+        }
+        LinearLayout.LayoutParams tbp = (LinearLayout.LayoutParams) tickerBox.getLayoutParams();
+        if (tbp != null && tbp.height != (int) lineH) {
+            tbp.height = (int) lineH;
+            tickerBox.setLayoutParams(tbp);
+        }
+
+        // 展开卡片里的标题/歌手/控制键：只换字体、字号保持原样。
+        // 主行文字是用「默认字高 + scaleX 横向拉伸」做的，放大后位图会被拉伸得发虚；
+        // 这些小字本来就不需要拉伸，直接把字号设到目标值渲染（字形清晰）。
+        float def = AppState.DEF_SIZE;
+        if (bigTitle != null) {
+            bigTitle.setTextSize(def * EXPAND_TITLE_SCALE);
+            bigTitle.setTypeface(tf);
+        }
+        if (bigArtist != null) {
+            bigArtist.setTextSize(def * 10f / 11f);
+            bigArtist.setTypeface(tf);
+        }
+        if (btnPrev != null) {
+            float bs = def * 12f / 11f;
+            btnPrev.setTextSize(bs);
+            btnPlay.setTextSize(bs);
+            btnNext.setTextSize(bs);
+            btnPrev.setTypeface(tf);
+            btnPlay.setTypeface(tf);
+            btnNext.setTypeface(tf);
+        }
+
+        // 按当前文字算窗宽：maxWinPx 是绝对上限，文字够短就按内容收
+        CharSequence cur = ticker.getText();
+        String text = cur == null ? "" : cur.toString();
+        float maxWin = maxWinPx();
+        // 先按默认字高量原始字宽，再乘横向拉伸系数得到真实显示宽度。
+        // 注意：自定义字体里没有的字形，系统会逐字回退到别的字体（中文常见），
+        // 回退字形的高度其实比默认字高大，所以用「字距基准线 ascent/descent」判断一行实际占多高。
+        float textW = 0f;
+        if (!text.isEmpty()) {
+            float rawW = measure(ticker, tf);
+                        textW = rawW * xScale;
+        }
+        // 没设备时给个最小宽度，不然胶囊缩成一个点
+        float need = Math.max(textW + dp(WIN_PAD_DP), dp(40));
+        int win = (int) Math.min(need, maxWin);
+        ViewGroup.LayoutParams p = tickerBox.getLayoutParams();
+        if (p != null && p.width != win) {
+            p.width = win;
+            tickerBox.setLayoutParams(p);
+        }
+        // 轨道自适应宽度：放得下时整个轨道就是文字本身，放不下时 startTicker 用两份文字首尾相接滚动
+        ViewGroup.LayoutParams tp = tickerTrack.getLayoutParams();
+        if (tp != null && tp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+            tp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            tickerTrack.setLayoutParams(tp);
+        }
+        relayoutTicker();
+    }
+
+    /** 文字窗最大宽度（px）：视口宽 * MAX_WIN_FRACTION，到顶就封窗、跑马灯滚 */
+    private float maxWinPx() {
+        return ctx.getResources().getDisplayMetrics().widthPixels * MAX_WIN_FRACTION;
+    }
+
+    private float density() {
+        return ctx.getResources().getDisplayMetrics().density;
     }
 
     private void renderCompactBattery() {
@@ -887,6 +1234,11 @@ public final class Pill {
         }
         if (text.equals(ticker.getTag())) {
             ticker.setTextColor(textColor);
+            // 字号/字体可能刚改过、文字没变：按当前设置重新定窗宽，再决定滚不滚
+            if (!appliedMatches()) {
+                applyTextStyle();
+                startTicker(allowScroll);
+            }
             return;
         }
         ticker.setTag(text);
@@ -894,7 +1246,15 @@ public final class Pill {
         ticker2.setText(text);
         ticker.setTextColor(textColor);
         ticker2.setTextColor(textColor);
+        applyTextStyle();
         startTicker(allowScroll);
+    }
+
+    /** 已套用的字体/字号和当前设置（含拖动预览值）是否一致 */
+    private boolean appliedMatches() {
+        String f = AppState.pillFont(ctx);
+        float s = sizeTracking && sizeLive > 0 ? sizeLive : AppState.pillSize(ctx);
+        return f.equals(appliedFontKey) && s == appliedFontSize;
     }
 
     private void startTicker(final boolean allowScroll) {
@@ -905,6 +1265,8 @@ public final class Pill {
         if (tickerTrack != null) {
             tickerTrack.setTranslationX(0f);
         }
+        // 等布局完成再量：字号刚改完时 post 的那一帧 View 可能还没重新 measure，
+        // getWidth() 还是旧窗宽，会导致「该滚的没滚」。真实窗宽以 applyTextStyle 算好的 LayoutParams 为准更稳。
         ticker.post(new Runnable() {
             @Override
             public void run() {
@@ -912,20 +1274,35 @@ public final class Pill {
                     return;
                 }
                 float boxW = tickerBox.getWidth();
-                String text = ticker.getText().toString();
-                float textW = ticker.getPaint().measureText(text);
+                ViewGroup.LayoutParams lp0 = tickerBox.getLayoutParams();
+                if (lp0 != null && lp0.width > 0) {
+                    boxW = lp0.width;
+                }
                 if (boxW <= 0) {
                     return;
                 }
+                Context c = ctx;
+                float textW = measure(ticker, typefaceFor(c, AppState.pillFont(c))) * appliedXScale;
                 if (!allowScroll || textW <= boxW) {
                     // 没歌播放 / 放得下：不滚，居中显示
                     ticker2.setVisibility(View.GONE);
-                    tickerTrack.setTranslationX((boxW - textW) / 2f);
+                float dx = (boxW - textW) / 2f;
+                    tickerTrack.setTranslationX(dx < 0 ? 0f : dx);
                     return;
                 }
-                // 放不下：两份文字首尾相接，整体匀速左移，无缝循环
+                // 文字比窗口上限还宽：两份文字首尾相接，整体匀速左移，无缝循环
                 ticker2.setVisibility(View.VISIBLE);
-                float step = textW + dp(28);
+                // 两份文字都是「字宽 × xScale」显示。ticker2 的左内边距会随 scaleX 一起被拉宽（它绕自身中心缩放），
+                // 所以把内边距按 1/xScale 折回去，让显示的间距恒为 28dp；动画步长 = 显示字宽 + 28dp。
+                float rawGap = ticker2.getPaddingLeft();
+                if (rawGap <= 0) {
+                    rawGap = dp(GAP_DP);
+                }
+                int padPx = Math.max(1, Math.round(rawGap / appliedXScale));
+                if (ticker2.getPaddingLeft() != padPx) {
+                    ticker2.setPadding(padPx, 0, 0, 0);
+                }
+                float step = textW + padPx * appliedXScale;
                 long dur = (long) (step / dp(26) * 1000);
                 if (dur < 2500) {
                     dur = 2500;
@@ -1080,13 +1457,9 @@ public final class Pill {
 
     // ------------------------------------------------------------ 透明度
 
-    /** 0-100，越接近 0 越透明 */
+    /** 0-100，越接近 0 越透明；和主界面共用 AppState.pillAlpha */
     private int alphaPref() {
-        try {
-            return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(KEY_ALPHA, DEFAULT_ALPHA);
-        } catch (Throwable t) {
-            return DEFAULT_ALPHA;
-        }
+        return AppState.pillAlpha(ctx);
     }
 
     /**
@@ -1111,11 +1484,7 @@ public final class Pill {
     }
 
     private void saveAlpha(int v) {
-        try {
-            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-                    .edit().putInt(KEY_ALPHA, Math.max(0, Math.min(100, v))).apply();
-        } catch (Throwable ignored) {
-        }
+        AppState.setPillAlpha(ctx, v);
     }
 
     private void applyPillBg() {
@@ -1129,7 +1498,7 @@ public final class Pill {
     }
 
     /**
-     * 长按胶囊：在胶囊下方弹出一根小面板，拖滑块实时调胶囊背景透明度。
+     * 长按胶囊：在胶囊下方弹出一根小面板，拖滑块实时调胶囊背景透明度（以及字号）。
      * 再长按一次 / 点胶囊外 / 6 秒无操作 自动收起。
      */
     private void showAlphaPanel() {
@@ -1139,9 +1508,8 @@ public final class Pill {
         }
         try {
             LinearLayout panel = new LinearLayout(ctx);
-            panel.setOrientation(LinearLayout.HORIZONTAL);
-            panel.setGravity(Gravity.CENTER_VERTICAL);
-            panel.setPadding(dp(12), dp(6), dp(12), dp(6));
+            panel.setOrientation(LinearLayout.VERTICAL);
+            panel.setPadding(dp(12), dp(8), dp(12), dp(8));
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(0xE6202124);
             bg.setCornerRadius(dp(14));
@@ -1158,11 +1526,17 @@ public final class Pill {
                 }
             });
 
+            // 透明度一行
+            LinearLayout alphaRow = new LinearLayout(ctx);
+            alphaRow.setOrientation(LinearLayout.HORIZONTAL);
+            alphaRow.setGravity(Gravity.CENTER_VERTICAL);
+            panel.addView(alphaRow);
+
             TextView label = new TextView(ctx);
             label.setText("透明度");
             label.setTextSize(12f);
             label.setTextColor(Color.WHITE);
-            panel.addView(label);
+            alphaRow.addView(label);
 
             SeekBar bar = new SeekBar(ctx);
             bar.setMax(100);
@@ -1180,7 +1554,7 @@ public final class Pill {
                     armAlphaPanelTimeout();
                     int v = Math.max(0, Math.min(100, progress));
                     if (alphaTracking) {
-                        // 拖动中：只更新界面，不写盘、不反复新建 Drawable 之外的多余对象
+                        // 拖动中：只更新界面，不写盘
                         alphaLive = v;
                         applyPillBg();
                     } else {
@@ -1205,7 +1579,59 @@ public final class Pill {
                     armAlphaPanelTimeout();
                 }
             });
-            panel.addView(bar);
+            alphaRow.addView(bar);
+
+            // 字号一行
+            LinearLayout sizeRow = new LinearLayout(ctx);
+            sizeRow.setOrientation(LinearLayout.HORIZONTAL);
+            sizeRow.setGravity(Gravity.CENTER_VERTICAL);
+            panel.addView(sizeRow);
+
+            TextView slabel = new TextView(ctx);
+            slabel.setText("字号");
+            slabel.setTextSize(12f);
+            slabel.setTextColor(Color.WHITE);
+            sizeRow.addView(slabel);
+
+            SeekBar sbar = new SeekBar(ctx);
+            sbar.setMax(Math.round((AppState.MAX_SIZE - AppState.MIN_SIZE) * 2f));
+            sbar.setProgress(Math.round((AppState.pillSize(ctx) - AppState.MIN_SIZE) * 2f));
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(160),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            sp.leftMargin = dp(8);
+            sbar.setLayoutParams(sp);
+            sbar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (!fromUser) {
+                        return;
+                    }
+                    armAlphaPanelTimeout();
+                    float v = AppState.MIN_SIZE + progress / 2f;
+                    sizeLive = v;
+                    // 拖动中实时套用（不写盘），看胶囊变大/变窄/开始滚动的效果
+                    applyTextStyle();
+                    reTicker();
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                    sizeTracking = true;
+                    sizeLive = AppState.MIN_SIZE + seekBar.getProgress() / 2f;
+                    armAlphaPanelTimeout();
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                    sizeTracking = false;
+                    sizeLive = -1f;
+                    AppState.setPillSize(ctx, AppState.MIN_SIZE + seekBar.getProgress() / 2f);
+                    applyTextStyle();
+                    reTicker();
+                    armAlphaPanelTimeout();
+                }
+            });
+            sizeRow.addView(sbar);
 
             alphaPanel = panel;
 
@@ -1228,10 +1654,21 @@ public final class Pill {
 
     private void armAlphaPanelTimeout() {
         handler.removeCallbacks(alphaPanelTimeout);
-        if (alphaTracking) {
+        if (alphaTracking || sizeTracking) {
             return;
         }
         handler.postDelayed(alphaPanelTimeout, ALPHA_PANEL_MS);
+    }
+
+    /** 字号/字体变了之后按当前状态重跑一次滚动判定（告警态、没在播放的音乐不滚） */
+    private void reTicker() {
+        if (ticker == null || tickerBox == null) {
+            return;
+        }
+        if (warning()) {
+            return;
+        }
+        startTicker(true);
     }
 
     private void hideAlphaPanel() {
@@ -1240,6 +1677,8 @@ public final class Pill {
         alphaPanel = null;
         alphaTracking = false;
         alphaLive = -1;
+        sizeTracking = false;
+        sizeLive = -1f;
         if (p != null && wm != null) {
             try {
                 wm.removeView(p);

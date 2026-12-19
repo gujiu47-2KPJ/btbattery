@@ -83,6 +83,14 @@ public class BatteryService extends Service {
     /** 画好的图标缓存 */
     private static final Map<String, Bitmap> ICONS = new ConcurrentHashMap<>();
 
+    /** 主界面调完胶囊外观后直接拿来通知 Pill（同进程走对象引用，比广播稳妥） */
+    static void notifyPillConfig() {
+        Pill p = PILL_INSTANCE;
+        if (p != null) {
+            p.repaintSoon();
+        }
+    }
+
     static class Info {
         String name;
         String address;
@@ -125,6 +133,8 @@ public class BatteryService extends Service {
     static final int PATH_SYS = 4;
     private BroadcastReceiver receiver;
     private Pill pill;
+    /** 给 Pill 用的单例（同进程），主界面改了胶囊外观就直接通知它重画 */
+    private static volatile Pill PILL_INSTANCE;
     private volatile boolean scanning = false;
 
     private final Runnable tick = new Runnable() {
@@ -174,6 +184,7 @@ public class BatteryService extends Service {
         registerReceiver(receiver, filter);
 
         pill = new Pill(this);
+        PILL_INSTANCE = pill;
         Lyrics.init(this);
         initProxies();
         scan();
