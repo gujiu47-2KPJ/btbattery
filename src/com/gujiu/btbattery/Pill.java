@@ -56,12 +56,17 @@ public final class Pill {
      * 胶囊文字窗的最大宽度（视口宽度的比例）：字号小、文字放得下时胶囊按内容自适应；
      * 文字比这个上限还宽，就把窗口封顶，多余的挪进跑马灯滚动。
      */
-    private static final float MAX_WIN_FRACTION = 0.56f;
+    private static final float MAX_WIN_FRACTION = 0.40f;
     static float maxWinFraction() { return MAX_WIN_FRACTION; }
+    /** 文字窗左右留白（dp），预览与真胶囊共用同一规则 */
+    static int winPadDp() { return WIN_PAD_DP; }
     /** 跑马灯两份文字之间的间距（dp） */
-    private static final int GAP_DP = 28;
-    /** 字距给合成字体的固定宽度余量，量出来比实际略窄，防止差 1px 被误判成放不下 */
-    private static final int WIN_PAD_DP = 2;
+    private static final int GAP_DP = 40;
+    /**
+     * 文字窗左右留白（dp）：量宽时按「字宽 + 2×WIN_PAD」算，居中时文字两端各留一点气，
+     * 既不贴边裁字，也让胶囊看起来比文字略宽、不像被硬塞进去的。
+     */
+    private static final int WIN_PAD_DP = 12;
     /**
      * 字体样式。顺序和主界面芯片一一对应。
      * sans / bold / serif / mono 直接用系统自带的 Typeface；
@@ -197,10 +202,10 @@ public final class Pill {
         return w;
     }
 
-    /** 按「字宽 × 横向拉伸 + 余量 vs 上限（视口宽 * MAX_WIN_FRACTION）」判断这行字在当前字号下会不会滚动 */
+    /** 按「字宽 × 横向拉伸 + 左右留白 vs 上限（视口宽 * MAX_WIN_FRACTION）」判断这行字在当前字号下会不会滚动 */
     static boolean willScroll(Context ctx, TextView tv, String fontKey) {
         float maxWin = ctx.getResources().getDisplayMetrics().widthPixels * MAX_WIN_FRACTION;
-        float pad = WIN_PAD_DP * ctx.getResources().getDisplayMetrics().density;
+        float pad = 2f * WIN_PAD_DP * ctx.getResources().getDisplayMetrics().density;
         float xScale = Math.max(0.5f, AppState.pillSize(ctx) / AppState.DEF_SIZE);
         return measure(tv, typefaceFor(ctx, fontKey)) * xScale + pad > maxWin;
     }
@@ -225,7 +230,7 @@ public final class Pill {
     private LinearLayout tickerTrack;
     private TextView ticker;
     private TextView ticker2;
-    private android.animation.ObjectAnimator tickerAnim;
+    private android.animation.ValueAnimator tickerAnim;
     /** 双击后变成的侧边悬浮球 */
     private TextView ballText;
     private View ball;
@@ -1108,10 +1113,10 @@ public final class Pill {
      * 「字号」= 横向拉伸（scaleX = 字号 / 默认字号）：字高、行高、胶囊上下留白一律不变，只把文字左右拉宽/压窄，
      * 不会把胶囊撑高、破坏圆角胶囊的美观。
      * 「胶囊随字号变化」的做法：
-     *  1. 字号变大 → 文字变宽 → 文字窗按「当前文字实际宽度（字宽 × 拉伸系数）+ 余量」加宽，
-     *     上限 = 视口宽 * MAX_WIN_FRACTION；
+     *  1. 字号变大 → 文字变宽 → 文字窗按「当前文字实际宽度（字宽 × 拉伸系数）+ 左右留白」加宽，
+     *     上限 = 视口宽 * MAX_WIN_FRACTION（0.40，最长约 2/5 屏宽）；
      *  2. 文字放得下（≤ 上限）时，胶囊按文字内容自适应，静止居中；
-     *  3. 文字比上限还宽时，窗口封顶，跑马灯滚动显示（startTicker 里 textW > boxW 才滚）。
+     *  3. 文字比上限还宽时，窗口封顶，分段滚动显示（先停住看清开头 → 滑到结尾 → 停住 → 回到开头）。
      */
     private void applyTextStyle() {
         if (ticker == null || tickerBox == null || tickerTrack == null) {
@@ -1200,8 +1205,8 @@ public final class Pill {
                 textW = glyphW;
             }
         }
-        // 没设备时给个最小宽度，不然胶囊缩成一个点
-        float need = Math.max(textW + dp(WIN_PAD_DP), dp(40));
+        // 没设备时给个最小宽度，不然胶囊缩成一个点；左右各留 WIN_PAD_DP 的气，不贴边
+        float need = Math.max(textW + dp(2 * WIN_PAD_DP), dp(40));
         int win = (int) Math.min(need, maxWin);
         ViewGroup.LayoutParams p = tickerBox.getLayoutParams();
         if (p != null && p.width != win) {
@@ -1217,7 +1222,7 @@ public final class Pill {
         relayoutTicker();
     }
 
-    /** 文字窗最大宽度（px）：视口宽 * MAX_WIN_FRACTION，到顶就封窗、跑马灯滚 */
+    /** 文字窗最大宽度（px）：视口宽 * MAX_WIN_FRACTION，到顶就封窗、分段滚动 */
     private float maxWinPx() {
         return ctx.getResources().getDisplayMetrics().widthPixels * MAX_WIN_FRACTION;
     }
@@ -1369,14 +1374,11 @@ public final class Pill {
         }
         float textW = rawTextW * appliedXScale;
         float winPx = maxWinPx();
-        // 滚动判定：显示字宽 + 余量放不进窗宽就滚（窗宽会封顶在 maxWin，且字号大于默认时字也更宽）
-        boolean needScroll = allowScroll && textW + dp(WIN_PAD_DP) > boxW + 0.5f;
-        // 兜底：比窗宽多 4px 以上一律滚，避免被裁
-        if (allowScroll && textW + dp(WIN_PAD_DP) > boxW + 4f) {
-            needScroll = true;
-        }
+        float padPx2 = dp(2 * WIN_PAD_DP);
+        // 滚动判定：显示字宽 + 左右留白放不进窗宽就滚（窗宽封顶在 maxWin）
+        boolean needScroll = allowScroll && textW + padPx2 > boxW + 0.5f;
         if (!needScroll) {
-            // 没歌播放 / 放得下：不滚，居中显示（scaleX 拉伸，上下字高不变）
+            // 放得下：不滚，居中显示（scaleX 拉伸，上下字高不变）
             ticker2.setVisibility(View.GONE);
             restoreTickerScale();
             float dx = (boxW - textW) / 2f;
@@ -1384,23 +1386,20 @@ public final class Pill {
             return;
         }
         // 要滚：窗宽封顶在 maxWin（若窗宽还没跟上，重算一次）
-        int win2 = (int) Math.min(Math.max(textW + dp(WIN_PAD_DP), dp(40)), winPx);
+        int win2 = (int) Math.min(Math.max(textW + padPx2, dp(40)), winPx);
         ViewGroup.LayoutParams p2 = tickerBox.getLayoutParams();
         if (p2 != null && p2.width != win2) {
             p2.width = win2;
             tickerBox.setLayoutParams(p2);
         }
         boxW = win2;
-        // 滚动时文字必须完整不被裁：不用 scaleX（绕中心缩放会超出窗宽被裁），
-        // 改用「字号 × xScale」直接把字放大铺开，两份首尾相接匀速左移。
-        ticker2.setVisibility(View.VISIBLE);
+        // 滚动时不用 scaleX（绕中心缩放会超出窗宽被裁），改用「字号 × xScale」把字放大铺开。
+        // 只保留一份文字（ticker），滑到结尾停住再回到开头；ticker2 隐藏（不需要两份相接）。
+        ticker2.setVisibility(View.GONE);
         float dispSp = AppState.DEF_SIZE * appliedXScale;
         ticker.setTextSize(dispSp);
         ticker.setScaleX(1f);
         ticker.setScaleY(1f);
-        ticker2.setTextSize(dispSp);
-        ticker2.setScaleX(1f);
-        ticker2.setScaleY(1f);
         float rawGap = ticker2.getPaddingLeft();
         if (rawGap <= 0) {
             rawGap = dp(GAP_DP);
@@ -1409,19 +1408,37 @@ public final class Pill {
         if (ticker2.getPaddingLeft() != padPx) {
             ticker2.setPadding(padPx, 0, 0, 0);
         }
-        float step = textW + padPx * appliedXScale;
-        long dur = (long) (step / dp(26) * 1000);
-        if (dur < 2500) {
-            dur = 2500;
-        }
+        // 分段滚动：先停 1.6s（看清开头）→ 慢慢左移一段 → 停 1.6s（看清结尾）→ 再移回开头，循环。
+        // 比起永不停歇的跑马灯，分段进出更像"给你时间读完"，也不会一直闪动挡视线。
+        float travel = Math.max(1f, textW + padPx2 - boxW);
+        final float travelFinal = travel;
+        // 走完全程的时间 = 停留（两端各 1.6s）+ 移动；按 22dp/s 匀速算移动段
+        long moveMs = Math.min(42000L, Math.max(6000L, (long) ((travel / dp(22) + 3.2f) * 1000)));
         tickerTrack.setTranslationX(0f);
-        tickerAnim = android.animation.ObjectAnimator.ofFloat(
-                tickerTrack, "translationX", 0f, -step);
-        tickerAnim.setDuration(dur);
-        tickerAnim.setInterpolator(new android.view.animation.LinearInterpolator());
-        tickerAnim.setRepeatMode(android.animation.ValueAnimator.RESTART);
-        tickerAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-        tickerAnim.start();
+        android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        va.setDuration(moveMs);
+        va.setInterpolator(new android.view.animation.LinearInterpolator());
+        va.setRepeatMode(android.animation.ValueAnimator.RESTART);
+        va.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        va.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(android.animation.ValueAnimator animation) {
+                float v = animation.getAnimatedFraction();
+                // 前 1.6s 停在开头，中间匀速滑到结尾，最后 1.6s 停在结尾
+                float pauseFrac = Math.min(0.35f, 1600f / Math.max(1f, (float) animation.getDuration()));
+                float t;
+                if (v < pauseFrac) {
+                    t = 0f;
+                } else if (v > 1f - pauseFrac) {
+                    t = 1f;
+                } else {
+                    t = (v - pauseFrac) / (1f - 2f * pauseFrac);
+                }
+                tickerTrack.setTranslationX(-(travelFinal * t));
+            }
+        });
+        tickerAnim = va;
+        va.start();
     }
 
     private void renderMediaExpanded() {

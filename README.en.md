@@ -132,9 +132,11 @@ The floating pill at the top of the screen (see the Chinese README for details) 
   it is copied into the app's private storage and restored after restarts (missing glyphs fall back per character).
 - **Size = horizontal stretch only** (`scaleX = size / 11sp`): the glyph height and pill height stay unchanged,
   so the rounded capsule never grows taller.
-- **Pill width follows the text**: while it fits (window ≤ 56% of screen width) the pill widens to fit and centers.
-- **Over the cap it scrolls**: once the text is wider than the cap the window stops growing and the remainder
-  marquee-scrolls in a loop.
+- **Pill width follows the text**: while it fits (window ≤ 40% of screen width) the pill widens to fit with
+  left/right padding and centers — text never gets clipped at the edges.
+- **Over the cap it steps**: once the text is wider than the cap (about 2/5 of the screen, so the pill never
+  covers the whole top bar) the window stops growing and the text pauses at the start → glides to the end →
+  pauses → returns, looping back and forth.
 - The long-press panel has two rows (opacity + size), kept in sync with the card.
 
 ### Main screen redesign — 0.8.4

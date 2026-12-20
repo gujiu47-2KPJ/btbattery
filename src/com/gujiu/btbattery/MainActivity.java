@@ -711,7 +711,7 @@ public class MainActivity extends Activity {
         previewBadge = pillLabel("", primaryInk(), primarySoft());
         card.addView(sectionRow("胶囊文字", previewBadge));
 
-        TextView d = caption("字号只把文字左右拉宽（上下高度不变），胶囊跟着变宽；超过上限后改为滚动显示。");
+        TextView d = caption("字号只把文字左右拉宽（上下高度不变），胶囊跟着变宽，最长约占屏幕 2/5；再长就定宽、分段来回滚动，不会一路拉长遮挡屏幕。");
         d.setPadding(0, dp(S4), 0, 0);
         card.addView(d);
 
@@ -1134,11 +1134,11 @@ public class MainActivity extends Activity {
                 shownTextW = sum;
             }
         }
-        float pad = dp(2) * k;
+        float pad = dp(2 * Pill.winPadDp()) * k;
         float maxWinShown = maxWin * k;
-        // 放歌时完整串会一直滚（允许滚动）；没放歌时电量串本身超过上限也会滚
+        // 与真胶囊同一规则：字宽 + 左右留白 > 上限就滚（分段滚动，定长窗），否则按内容自适应居中
         boolean scrollNow = shownTextW + pad > maxWinShown + 0.5f;
-        float winShown = Math.min(Math.max(shownTextW + pad + dp(4), dp(40)), maxWinShown);
+        float winShown = Math.min(Math.max(shownTextW + pad, dp(40)), maxWinShown);
         if (scrollNow) {
             winShown = maxWinShown;
         }
@@ -1146,7 +1146,7 @@ public class MainActivity extends Activity {
         // 把整串宽度再按 4% 留余量，避免末尾 (live) 被裁。
         int wantW = Math.max(dp(24), Math.round(winShown * 1.04f) + dp(3));
         // 文字贴着窗宽居中排：TextView 宽度 = 窗宽（居中重力），字号已经乘过 xScale，
-        // 再留 2dp 余量吸收字形取整，避免末尾被裁。
+        // 再留余量吸收字形取整，避免末尾被裁。
         int textW = wantW;
         ViewGroup.LayoutParams ptw = previewText.getLayoutParams();
         ptw.width = textW;
