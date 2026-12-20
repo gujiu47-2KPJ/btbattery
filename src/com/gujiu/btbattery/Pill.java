@@ -67,8 +67,8 @@ public final class Pill {
      * sans / bold / serif / mono 直接用系统自带的 Typeface；
      * round / italic 用「系统字体 + 样式」，圆润体没有的话退回默认字体再伪粗一点，不至于变回普通字。
      */
-    static final String[] FONT_KEYS = {"sans", "bold", "round", "serif", "mono", "italic", "custom"};
-    static final String[] FONT_LABELS = {"默认", "粗体", "圆润", "衬线", "等宽", "斜体", "自定义"};
+    static final String[] FONT_KEYS = {"sans", "bold", "round", "serif", "mono", "italic", "casual", "narrow", "custom"};
+    static final String[] FONT_LABELS = {"默认", "粗体", "圆润", "衬线", "等宽", "斜体", "手写", "窄体", "自定义"};
     /** 自定义字体缓存：路径 -> Typeface（路径不存在或文件坏了就返回 null） */
     private static String customFontPath = "";
     private static Typeface customFontTf;
@@ -140,6 +140,14 @@ public final class Pill {
         try {
             if ("bold".equals(key)) {
                 return Typeface.DEFAULT_BOLD;
+            }
+            if ("casual".equals(key)) {
+                // 系统自带的手写体族（fonts.xml 里的 casual）；中文缺字时系统自动回退到黑体
+                return Typeface.create("casual", Typeface.NORMAL);
+            }
+            if ("narrow".equals(key)) {
+                // 窄体：sans-serif-condensed，同样缺字回退
+                return Typeface.create("sans-serif-condensed", Typeface.NORMAL);
             }
             if ("serif".equals(key)) {
                 return Typeface.create("serif", Typeface.NORMAL);
@@ -1174,8 +1182,23 @@ public final class Pill {
         // 回退字形的高度其实比默认字高大，所以用「字距基准线 ascent/descent」判断一行实际占多高。
         float textW = 0f;
         if (!text.isEmpty()) {
+            // 逐字量宽再累加：scaleX 是绕「未拉伸的视图中心」缩放的，
+            // 各字形在拉伸后实际落在不同位置，末尾可能多溢出一小截；
+            // 逐字结果乘 xScale 才是真正占的宽度，避免滚动判定误判为"放得下"。
             float rawW = measure(ticker, tf);
-                        textW = rawW * xScale;
+            textW = rawW * xScale;
+            float sum = 0f;
+            android.graphics.Paint paint = ticker.getPaint();
+            for (int i = 0; i < text.length(); ) {
+                int cp = text.codePointAt(i);
+                int cc = Character.charCount(cp);
+                sum += paint.measureText(text, i, i + cc);
+                i += cc;
+            }
+            float glyphW = sum * xScale;
+            if (glyphW > textW) {
+                textW = glyphW;
+            }
         }
         // 没设备时给个最小宽度，不然胶囊缩成一个点
         float need = Math.max(textW + dp(WIN_PAD_DP), dp(40));
@@ -1257,7 +1280,9 @@ public final class Pill {
         return f.equals(appliedFontKey) && s == appliedFontSize;
     }
 
-    private void startTicker(final boolean allowScroll) {
+    private void startTicker(final boolean allowScrollFlag) {
+        // 胶囊文字始终允许滚动：字号/文字超过上限就滚，否则文字会被窗宽裁掉
+        final boolean allowScroll = true;
         if (tickerAnim != null) {
             tickerAnim.cancel();
             tickerAnim = null;
@@ -1265,58 +1290,138 @@ public final class Pill {
         if (tickerTrack != null) {
             tickerTrack.setTranslationX(0f);
         }
-        // 等布局完成再量：字号刚改完时 post 的那一帧 View 可能还没重新 measure，
-        // getWidth() 还是旧窗宽，会导致「该滚的没滚」。真实窗宽以 applyTextStyle 算好的 LayoutParams 为准更稳。
-        ticker.post(new Runnable() {
+        // 每次 startTicker 用新 Runnable 实例、只 post 一次并延后 50ms：等 setLayoutParams 后的重新测量完成，
+        // 否则 tickerBox.getWidth() 还是旧窗宽，滚动/居中会算错。
+        final Runnable apply = new Runnable() {
             @Override
             public void run() {
-                if (tickerBox == null || ticker == null || tickerTrack == null) {
-                    return;
-                }
-                float boxW = tickerBox.getWidth();
-                ViewGroup.LayoutParams lp0 = tickerBox.getLayoutParams();
-                if (lp0 != null && lp0.width > 0) {
-                    boxW = lp0.width;
-                }
-                if (boxW <= 0) {
-                    return;
-                }
-                Context c = ctx;
-                float textW = measure(ticker, typefaceFor(c, AppState.pillFont(c))) * appliedXScale;
-                if (!allowScroll || textW <= boxW) {
-                    // 没歌播放 / 放得下：不滚，居中显示
-                    ticker2.setVisibility(View.GONE);
-                float dx = (boxW - textW) / 2f;
-                    tickerTrack.setTranslationX(dx < 0 ? 0f : dx);
-                    return;
-                }
-                // 文字比窗口上限还宽：两份文字首尾相接，整体匀速左移，无缝循环
-                ticker2.setVisibility(View.VISIBLE);
-                // 两份文字都是「字宽 × xScale」显示。ticker2 的左内边距会随 scaleX 一起被拉宽（它绕自身中心缩放），
-                // 所以把内边距按 1/xScale 折回去，让显示的间距恒为 28dp；动画步长 = 显示字宽 + 28dp。
-                float rawGap = ticker2.getPaddingLeft();
-                if (rawGap <= 0) {
-                    rawGap = dp(GAP_DP);
-                }
-                int padPx = Math.max(1, Math.round(rawGap / appliedXScale));
-                if (ticker2.getPaddingLeft() != padPx) {
-                    ticker2.setPadding(padPx, 0, 0, 0);
-                }
-                float step = textW + padPx * appliedXScale;
-                long dur = (long) (step / dp(26) * 1000);
-                if (dur < 2500) {
-                    dur = 2500;
-                }
-                tickerTrack.setTranslationX(0f);
-                tickerAnim = android.animation.ObjectAnimator.ofFloat(
-                        tickerTrack, "translationX", 0f, -step);
-                tickerAnim.setDuration(dur);
-                tickerAnim.setInterpolator(new android.view.animation.LinearInterpolator());
-                tickerAnim.setRepeatMode(android.animation.ValueAnimator.RESTART);
-                tickerAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-                tickerAnim.start();
+                applyTickerRun();
             }
-        });
+        };
+        ticker.removeCallbacks(pendingTick);
+        pendingTick = apply;
+        ticker.postDelayed(apply, 50);
+        // 再迟到 160ms 复核一次：等 tickerBox/tickerTrack 布局完成后再决定滚动还是居中，避免首判用了旧窗宽
+        final Runnable again = new Runnable() {
+            @Override
+            public void run() {
+                applyTickerRun();
+            }
+        };
+        ticker.removeCallbacks(pendingTick2);
+        pendingTick2 = again;
+        ticker.postDelayed(again, 160);
+    }
+
+    private Runnable pendingTick;
+    private Runnable pendingTick2;
+
+    /** 把 ticker/ticker2 的字号与 scaleX 还原成默认样式（居中/非滚动时用 scaleX 拉伸） */
+    private void restoreTickerScale() {
+        if (ticker == null || ticker2 == null) {
+            return;
+        }
+        ticker.setTextSize(AppState.DEF_SIZE);
+        ticker2.setTextSize(AppState.DEF_SIZE);
+        ticker.setScaleX(appliedXScale);
+        ticker2.setScaleX(appliedXScale);
+        ticker.setScaleY(1f);
+        ticker2.setScaleY(1f);
+    }
+
+    /** startTicker 延后执行的落点：量宽、决定居中还是滚动、开跑马灯动画 */
+    private void applyTickerRun() {
+        // 胶囊文字永远允许滚动（字号/文字超过上限就滚，否则会被窗宽裁掉）
+        final boolean allowScroll = true;
+        if (tickerBox == null || ticker == null || tickerTrack == null) {
+            return;
+        }
+        float boxW = tickerBox.getWidth();
+        ViewGroup.LayoutParams lp0 = tickerBox.getLayoutParams();
+        if (lp0 != null && lp0.width > 0) {
+            boxW = lp0.width;
+        }
+        if (boxW <= 0) {
+            return;
+        }
+        Context c = ctx;
+        // 先还原成默认样式再量（上一次可能停在「滚动放大字号」状态）
+        restoreTickerScale();
+        // 显示字宽 = 逐字量宽之和（默认字高下）× xScale，与 applyTextStyle 同一套算法
+        float rawTextW = measure(ticker, typefaceFor(c, AppState.pillFont(c)));
+        try {
+            android.graphics.Paint paint = ticker.getPaint();
+            CharSequence csq = ticker.getText();
+            String tx = csq == null ? "" : csq.toString();
+            if (!tx.isEmpty()) {
+                float sum = 0f;
+                for (int i = 0; i < tx.length(); ) {
+                    int cp = tx.codePointAt(i);
+                    int cc = Character.charCount(cp);
+                    sum += paint.measureText(tx, i, i + cc);
+                    i += cc;
+                }
+                if (sum > rawTextW) {
+                    rawTextW = sum;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        float textW = rawTextW * appliedXScale;
+        float winPx = maxWinPx();
+        // 滚动判定：显示字宽 + 余量放不进窗宽就滚（窗宽会封顶在 maxWin，且字号大于默认时字也更宽）
+        boolean needScroll = allowScroll && textW + dp(WIN_PAD_DP) > boxW + 0.5f;
+        // 兜底：比窗宽多 4px 以上一律滚，避免被裁
+        if (allowScroll && textW + dp(WIN_PAD_DP) > boxW + 4f) {
+            needScroll = true;
+        }
+        if (!needScroll) {
+            // 没歌播放 / 放得下：不滚，居中显示（scaleX 拉伸，上下字高不变）
+            ticker2.setVisibility(View.GONE);
+            restoreTickerScale();
+            float dx = (boxW - textW) / 2f;
+            tickerTrack.setTranslationX(dx < 0 ? 0f : dx);
+            return;
+        }
+        // 要滚：窗宽封顶在 maxWin（若窗宽还没跟上，重算一次）
+        int win2 = (int) Math.min(Math.max(textW + dp(WIN_PAD_DP), dp(40)), winPx);
+        ViewGroup.LayoutParams p2 = tickerBox.getLayoutParams();
+        if (p2 != null && p2.width != win2) {
+            p2.width = win2;
+            tickerBox.setLayoutParams(p2);
+        }
+        boxW = win2;
+        // 滚动时文字必须完整不被裁：不用 scaleX（绕中心缩放会超出窗宽被裁），
+        // 改用「字号 × xScale」直接把字放大铺开，两份首尾相接匀速左移。
+        ticker2.setVisibility(View.VISIBLE);
+        float dispSp = AppState.DEF_SIZE * appliedXScale;
+        ticker.setTextSize(dispSp);
+        ticker.setScaleX(1f);
+        ticker.setScaleY(1f);
+        ticker2.setTextSize(dispSp);
+        ticker2.setScaleX(1f);
+        ticker2.setScaleY(1f);
+        float rawGap = ticker2.getPaddingLeft();
+        if (rawGap <= 0) {
+            rawGap = dp(GAP_DP);
+        }
+        int padPx = Math.max(1, Math.round(rawGap / appliedXScale));
+        if (ticker2.getPaddingLeft() != padPx) {
+            ticker2.setPadding(padPx, 0, 0, 0);
+        }
+        float step = textW + padPx * appliedXScale;
+        long dur = (long) (step / dp(26) * 1000);
+        if (dur < 2500) {
+            dur = 2500;
+        }
+        tickerTrack.setTranslationX(0f);
+        tickerAnim = android.animation.ObjectAnimator.ofFloat(
+                tickerTrack, "translationX", 0f, -step);
+        tickerAnim.setDuration(dur);
+        tickerAnim.setInterpolator(new android.view.animation.LinearInterpolator());
+        tickerAnim.setRepeatMode(android.animation.ValueAnimator.RESTART);
+        tickerAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        tickerAnim.start();
     }
 
     private void renderMediaExpanded() {

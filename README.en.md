@@ -128,14 +128,30 @@ The first launch asks for notification and Bluetooth permissions, then starts sc
 The floating pill at the top of the screen (see the Chinese README for details) can be restyled from the
 "胶囊文字" card:
 
-- **Font**: default / bold / round / serif / mono / italic / **custom** — pick a `.ttf / .otf / .ttc` file;
+- **Font** (9 chips, two rows 5+4): default / bold / round / serif / mono / italic / **casual** / **narrow** / **custom** — pick a `.ttf / .otf / .ttc` file;
   it is copied into the app's private storage and restored after restarts (missing glyphs fall back per character).
 - **Size = horizontal stretch only** (`scaleX = size / 11sp`): the glyph height and pill height stay unchanged,
   so the rounded capsule never grows taller.
 - **Pill width follows the text**: while it fits (window ≤ 56% of screen width) the pill widens to fit and centers.
 - **Over the cap it scrolls**: once the text is wider than the cap the window stops growing and the remainder
   marquee-scrolls in a loop.
-- The long-press panel now has two rows (opacity + size), kept in sync with the card.
+- The long-press panel has two rows (opacity + size), kept in sync with the card.
+
+### Main screen redesign — 0.8.4
+
+`MainActivity` was rebuilt around the usual UI / interaction principles (Material 3 type hierarchy, NN/G 48dp
+touch targets, Gestalt proximity, Fitts' law, Don't Make Me Think visual hierarchy):
+
+- **Type roles**: Headline 26 / Title 17 / Body 14 / Label 12; spacing tokens 4/8/12/16/20/28; every touch target ≥ 48dp;
+  the primary colour `#2E8B3D` is reserved for "selected / main action" only.
+- **Cards**: 24dp radius, no stroke, elevation 1; device cards lay out in a responsive grid on wide screens (full width for a single device).
+- **Unified UI font**: explicitly loads the system Noto Sans CJK SC so a tablet theme font (e.g. handwriting) or
+  the system `font_scale` cannot hijack or enlarge the typography.
+- **Capsule text card**: preview capsule on top (same width / scroll rule as the real pill), full-row size slider,
+  9 font chips in two rows 5+4, opacity slider and the custom-font file name.
+- **Low-battery thresholds**: 5% / 10% / 15% / 20% chips; the "headset-only threshold" row is collapsed by default and expands on tap —
+  tapping the active headset chip again clears it back to "follow above".
+- **Dark mode** follows the system automatically (cards, chart and buttons all switch).
 
 ### Diagnostics
 
